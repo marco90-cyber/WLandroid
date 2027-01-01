@@ -650,7 +650,9 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                             }
                         },
                         onOptions = { optionsTarget = it.key },
-                        onAddMenu = { showAddMenu = true }
+                        onAddMenu = { showAddMenu = true },
+                        arrowTint = if (wr != null) (if (wallCtl.darkText) Color.Black else Color.White) else fg,
+                        onAllApps = { scope.launch { pager.animateScrollToPage(1) } }
                     )
                   }
                   }
@@ -670,24 +672,6 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                 }
               }
             }
-            if (pager.currentPage == 0 && !editing && !moveMode) {
-                val pageScope = androidx.compose.runtime.rememberCoroutineScope()
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 16.dp)
-                        .size(44.dp)
-                        .border(2.dp, fg, androidx.compose.foundation.shape.CircleShape)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .clickable { pageScope.launch { pager.animateScrollToPage(1) } },
-                    contentAlignment = Alignment.Center
-                ) {
-                    androidx.compose.material3.Icon(
-                        Icons.AutoMirrored.Outlined.ArrowForward, "Tutte le app", tint = fg
-                    )
-                }
-            }
-
             if (moveMode) {
                 Box(
                     Modifier

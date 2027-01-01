@@ -33,12 +33,16 @@ if [ "$FOTO" = true ]; then
   # Start di esempio con tutte le tile dinamiche
   adb root >/dev/null; sleep 3
   adb shell pm grant $P android.permission.ACCESS_COARSE_LOCATION
+  C=content://com.android.calendar; S="caller_is_syncadapter=true\&account_name=prova\&account_type=LOCAL"
+  adb shell "content insert --uri $C/calendars?$S --bind account_name:s:prova --bind account_type:s:LOCAL --bind name:s:prova --bind calendar_displayName:s:prova --bind calendar_access_level:i:700 --bind ownerAccount:s:prova --bind visible:i:1 --bind sync_events:i:1"
+  CID=$(adb shell "content query --uri $C/calendars --projection _id" | tail -1 | sed 's/.*_id=//' | tr -d '\r'); N=$(( $(date +%s) + 7200 ))
+  adb shell "content insert --uri $C/events --bind calendar_id:i:$CID --bind title:s:Cena_con_amici --bind dtstart:l:${N}000 --bind dtend:l:$((N+3600))000 --bind eventTimezone:s:Europe/Rome"
   adb shell am force-stop $P; python3 .github/start_esempio.py > wl.xml
   D=/data/data/$P/shared_prefs; U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
   adb push wl.xml $D/wl.xml; adb shell "chown $U:$U $D/wl.xml; restorecon $D/wl.xml"
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
   sleep 6; foto tile1; sleep 4; foto tile2; vivo tile
-  adb shell input tap 400 900; sleep 2; foto gruppo; adb shell input keyevent KEYCODE_BACK; sleep 2
+  adb shell input tap 810 790; sleep 2; foto gruppo; adb shell input keyevent KEYCODE_BACK; sleep 2
   adb shell input swipe 150 1250 150 1250 900; sleep 2; foto modifica
   adb shell input swipe 150 1250 700 1250 900; sleep 2; foto spostata; vivo sposta
   adb shell input keyevent KEYCODE_BACK; sleep 1

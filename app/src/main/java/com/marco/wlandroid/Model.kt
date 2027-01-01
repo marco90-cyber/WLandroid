@@ -137,13 +137,16 @@ fun resolveLayout(tiles: List<Tile>, movedKey: String): List<Tile> {
     val result = HashMap<String, Tile>()
     result[movedKey] = moved
     val others = tiles.filter { it.key != movedKey }.sortedWith(compareBy({ it.row }, { it.col }))
+    // se un divisore viene spinto in basso, la sua sezione scende con lui (non resta sopra il titolo)
+    var shift = 0
     for (x in others) {
-        var cur = x
+        var cur = if (shift > 0) x.copy(row = x.row + shift) else x
         var guard = 0
         while (guard++ < 500) {
             val hit = settled.firstOrNull { overlaps(cur, it) } ?: break
             cur = cur.copy(row = hit.row + hit.h)
         }
+        if (cur.isHeader) shift = maxOf(shift, cur.row - x.row)
         settled.add(cur)
         result[cur.key] = cur
     }

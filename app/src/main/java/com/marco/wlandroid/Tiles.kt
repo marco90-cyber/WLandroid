@@ -416,21 +416,23 @@ fun NotifSummaryTile(
             periodMs = 6000L,
             seed = 5,
             front = {
-                Column(
-                    Modifier.fillMaxSize().padding(10.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(Icons.Filled.Notifications, null, tint = Color.White, modifier = Modifier.size(if (size == TileSize.SMALL) 20.dp else 24.dp))
-                    Text(
-                        "$total",
-                        color = Color.White,
-                        fontSize = if (size == TileSize.SMALL) 16.sp else 28.sp,
-                        fontWeight = FontWeight.Light
-                    )
-                    if (size != TileSize.SMALL) {
-                        Text("notifiche", color = Color.White, fontSize = 12.sp)
+                val small = size == TileSize.SMALL
+                Box(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier.align(Alignment.Center).offset(y = if (small) 0.dp else (-5).dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (small) 4.dp else 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Notifications, null, tint = Color.White, modifier = Modifier.size(if (small) 24.dp else 34.dp))
+                        Text(
+                            "$total",
+                            color = Color.White,
+                            fontSize = if (small) 20.sp else 36.sp,
+                            lineHeight = if (small) 22.sp else 40.sp,
+                            fontWeight = FontWeight.Light
+                        )
                     }
+                    if (!small) TileName("Notifiche", false)
                 }
             },
             back = {

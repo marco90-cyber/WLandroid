@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Info
@@ -137,7 +138,9 @@ fun StartScreen(
     onOpenLink: (String) -> Unit,
     onOpenContact: (String) -> Unit,
     onOptions: (Tile) -> Unit,
-    onAddMenu: () -> Unit
+    onAddMenu: () -> Unit,
+    arrowTint: Color = Color.White,
+    onAllApps: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val visible0 = tiles.filter { isSpecialKey(it.key) || apps.containsKey(it.key) }
@@ -613,6 +616,22 @@ fun StartScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // freccia "Tutte le app" dopo l'ultima tile, come su Windows Phone: scorre con la Start e non copre nulla
+                if (!editing && !moveMode) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 12.dp)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .border(2.dp, arrowTint, CircleShape)
+                            .clickable(onClick = onAllApps),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Tutte le app", tint = arrowTint)
                     }
                 }
 
