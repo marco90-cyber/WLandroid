@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
@@ -584,10 +585,31 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
     }
 
     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme(), typography = WpTypography) {
+        // lo sfondo riempie tutto lo schermo, anche dietro le barre di sistema, e svanisce passando alla lista app
+        var full by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+        val wr = wallCtl.bitmap?.takeIf { full.width > 0 && full.height > 0 }?.let { bm ->
+            remember(bm, full, fxs.wallParallax) {
+                WallRender(bm, full.width.toFloat(), full.height.toFloat(), fxs.wallParallax) {
+                    pager.currentPage + pager.currentPageOffsetFraction
+                }
+            }
+        }
         Box(
             Modifier
                 .fillMaxSize()
                 .background(bg)
+                .onSizeChanged { full = it }
+        ) {
+            if (wr != null) Box(
+                Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { c -> wr.origin = c.positionInRoot() }
+                    .graphicsLayer { alpha = 1f - (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f) }
+            ) { WallpaperLayer(wr, fxs.wallDim / 100f, fxs.wallBlur.dp) }
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .pinchIn(pinchOn && !showLayout && pager.currentPage == 0 && !editing) { showLayout = true }
@@ -610,17 +632,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                     }
               ) {
                 if (page == 0) {
-                  androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                  val wr = wallCtl.bitmap?.let { bm ->
-                      remember(bm, constraints.maxWidth, constraints.maxHeight, fxs.wallParallax) {
-                          WallRender(bm, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), fxs.wallParallax) {
-                              pager.currentPage + pager.currentPageOffsetFraction
-                          }
-                      }
-                  }
                   androidx.compose.runtime.CompositionLocalProvider(LocalWall provides wr) {
-                  Box(Modifier.fillMaxSize().onGloballyPositioned { c -> wr?.origin = c.positionInRoot() }) {
-                    if (wr != null) WallpaperLayer(wr, fxs.wallDim / 100f, fxs.wallBlur.dp)
                     StartScreen(
                         active = pager.currentPage == 0,
                         enterTick = resumeTick,
@@ -679,8 +691,6 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                         arrowTint = if (wr != null) (if (wallCtl.darkText) Color.Black else Color.White) else fg,
                         onAllApps = { scope.launch { pager.animateScrollToPage(1) } }
                     )
-                  }
-                  }
                   }
                 } else {
                     AppListScreen(

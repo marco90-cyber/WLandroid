@@ -640,7 +640,8 @@ private fun TileContent(t: Tile, widthPx: Int, heightPx: Int, env: TileEnv, look
             name = name,
             apps = remember(k, env.tick, env.apps) { env.appsOf(k) },
             size = t.size,
-            color = t.color?.let { Color(it) } ?: look.accent,
+            // chiuso: il fondo (anche con gli effetti) lo disegna già la tile
+            color = if (expanded) t.color?.let { Color(it) } ?: look.accent else Color.Transparent,
             expanded = expanded,
             icon = data.bitmap(extra?.optString("icon")),
             image = data.bitmap(extra?.optString("image")),
@@ -678,9 +679,9 @@ private fun Knobs(
     val pop = remember { Animatable(0f) }
     LaunchedEffect(Unit) { pop.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 600f)) }
     val sizing = ctl.sizing?.grip
-    // seguono la tile mentre si muove o cambia misura
+    // seguono la tile mentre si muove o cambia misura; quello in uso sta sulla cornice, sotto il dito
     fun Modifier.at(x: Float, y: Float) = zIndex(5f).offset {
-        val c = ctl.knob(ctl.places[tile.key]?.value ?: fallback, x, y)
+        val c = ctl.knob(ctl.sizing?.frame(ctl.scroll.value, ctl.grid) ?: ctl.places[tile.key]?.value ?: fallback, x, y)
         IntOffset((c.x - 22.dp.toPx()).roundToInt(), (c.y - 22.dp.toPx()).roundToInt())
     }.graphicsLayer { scaleX = pop.value; scaleY = pop.value }
 

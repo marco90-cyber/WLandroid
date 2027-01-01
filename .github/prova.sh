@@ -4,7 +4,7 @@ P=com.marco.wlandroid
 foto() {
   adb exec-out screencap -p > "$1.png"
   if [ "$FOTO" = true ]; then
-    convert "$1.png" -resize 400x -quality 70 "$1.jpg"
+    convert "$1.png" ${2:+-crop $2 +repage} -resize 400x -quality 70 "$1.jpg"
     echo "FOTO-INIZIO $1"; base64 -w 200 "$1.jpg"; echo "FOTO-FINE"
   fi
 }
@@ -59,13 +59,36 @@ if [ "$FOTO" = true ]; then
   adb shell input swipe 950 1700 100 1700 250; sleep 3; adb shell input tap 848 2243; sleep 3; foto opzioni
   adb shell input tap 500 1230; sleep 2; adb shell input swipe 500 1900 500 300 400; sleep 2; foto stile; vivo opzioni
   adb shell input keyevent KEYCODE_HOME; sleep 3; foto casa
+  # un widget vero: aggiunto dal menu, poi preso e spostato con un gesto solo
+  tocca() {
+    adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb pull /sdcard/u.xml u.xml >/dev/null 2>&1
+    python3 - "$1" <<'PY' > punto
+import re, sys
+x = open("u.xml", encoding="utf-8").read()
+m = [b for t, b in re.findall(r'text="([^"]*)"[^>]*?bounds="([^"]*)"', x) if t == sys.argv[1]]
+if m:
+    a = list(map(int, re.findall(r"\d+", m[0])))
+    print((a[0] + a[2]) // 2, (a[1] + a[3]) // 2)
+PY
+    echo "tocca $1: $(cat punto)"; [ -s punto ] && adb shell input tap $(cat punto); sleep 2
+  }
+  adb shell appwidget grantbind --package $P --user 0
+  adb shell am force-stop $P; python3 .github/start_esempio.py > wl.xml
+  adb push wl.xml $D/wl.xml; adb shell "chown $U:$U $D/wl.xml; restorecon $D/wl.xml"
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 5
+  tocca +; tocca Widget; foto sceltawidget
+  for w in "Analog clock" Analog Digital "Digital clock" Chrome "Chrome search" Search; do
+    tocca "$w"; [ -s punto ] && break
+  done
+  sleep 2; foto widget1
+  dito DOWN 200 1950; sleep 1; for y in 1900 1800 1650; do dito MOVE 260 $y; done; sleep 1; foto widget2; dito UP 260 1650; sleep 1; foto widget3; vivo widget
   # vetro con uno sfondo
   convert -size 1317x2400 -seed 7 plasma:navy-orange wall.jpg
   for fx in 2 3; do
     adb shell am force-stop $P; python3 .github/start_esempio.py $fx > wl.xml
     adb push wall.jpg /data/data/$P/files/wallpaper.jpg; adb push wl.xml $D/wl.xml
     adb shell "chown $U:$U $D/wl.xml /data/data/$P/files/wallpaper.jpg; restorecon $D/wl.xml /data/data/$P/files/wallpaper.jpg"
-    adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 5; foto vetro$fx; vivo vetro
+    adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 5; foto vetro$fx; foto lente$fx 520x520+540+920; vivo vetro
   done
 fi
 echo "Prova riuscita"

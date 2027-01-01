@@ -227,12 +227,12 @@ internal class StartCtl(val scroll: ScrollState, private val scope: CoroutineSco
 
     // ---------- ridimensionamento ----------
 
-    fun grab(g: Grip, finger: Offset): Boolean {
+    fun grab(g: Grip, from: Offset, finger: Offset): Boolean {
         val k = selected ?: return false
         val t = tiles[k] ?: return false
         val r = rects[k] ?: return false
         fading = null
-        sizing = Sizing(t, r, g, content(finger), finger)
+        sizing = Sizing(t, r, g, content(from), finger)
         return true
     }
 
@@ -376,7 +376,7 @@ private suspend fun AwaitPointerEventScope.resize(ctl: StartCtl, down: PointerIn
                 break
             }
             if (!started && (c.position - down.position).getDistance() > viewConfiguration.touchSlop / 2) {
-                started = ctl.grab(grip, c.position)
+                started = ctl.grab(grip, down.position, c.position)
             }
             if (started) ctl.sizing?.finger = c.position
         }
