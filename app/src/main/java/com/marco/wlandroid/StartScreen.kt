@@ -297,13 +297,15 @@ fun StartScreen(
 
         // come MLauncher: il gruppo si crea solo vicino al centro dell'altra tile, sul bordo la tile si mette tra le altre
         val shownRects = remember { arrayOf<Map<String, Rect>>(emptyMap()) }
-        val over by remember(held, apps) {
+        val over by remember(held, apps, grid) {
             derivedStateOf(structuralEqualityPolicy()) {
                 held?.takeIf { it.tile.key in apps }?.let { h ->
                     val p = Offset(h.finger.x, h.finger.y + scroll.value)
                     shownRects[0].entries.firstOrNull { (k, r) ->
+                        // una tile più grande dell'altra la sposta: così riordinando non nascono gruppi per sbaglio
                         k != h.tile.key && (k in apps || k.startsWith("group:")) &&
-                            (p - r.center).getDistance() < 0.34f * minOf(r.width, r.height)
+                            h.size.width * h.size.height <= r.width * r.height * 1.05f &&
+                            (p - r.center).getDistance() < minOf(0.34f * minOf(r.width, r.height), 0.42f * grid.cell)
                     }?.key
                 }
             }
@@ -529,12 +531,10 @@ fun StartScreen(
 private fun withGroupOpen(l: List<Tile>, key: String, list: List<AppInfo>, cols: Int): List<Tile> {
     val g = l.firstOrNull { it.key == key } ?: return l
     val need = (list.size + cols - 1) / cols
-    val below = g.row + g.h
-    return l.map {
-        if (it.row >= below) it.copy(row = it.row + need)
-        else if (it.row + it.h > below) it.copy(h = it.h + need)
-        else it
-    } + list.mapIndexed { i, a -> Tile("gx|$key|${a.key}", 1, 1, col = i % cols, row = below + i / cols) }
+    // sotto il gruppo, ma senza tagliare a metà le tile alte che ha accanto
+    var below = g.row + g.h
+    while (true) below = l.filter { it.row < below && it.row + it.h > below }.maxOfOrNull { it.row + it.h } ?: break
+    return l.map { if (it.row >= below) it.copy(row = it.row + need) else it } + list.mapIndexed { i, a -> Tile("gx|$key|${a.key}", 1, 1, col = i % cols, row = below + i / cols) }
 }
 
 /** Una tile al suo posto: posizione e misura animate, inclinazione al tocco, ingresso "turnstile". */
@@ -712,7 +712,7 @@ private fun TileSlot(
         // con le caselle piccole il contenuto si riduce in proporzione; divisori, "+" e widget restano come sono
         val k = when {
             !look.compact || t.isHeader || t.key == ADD_KEY || t.key.startsWith("widget:") -> 1f
-            t.key.startsWith("live:") && t.h == 1 -> 0.75f
+            t.h == 1 && t.w > 1 -> 0.72f
             else -> 0.85f
         }
         val d = LocalDensity.current

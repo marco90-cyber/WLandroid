@@ -216,6 +216,7 @@ private fun NotifBack(label: String, notif: NotifInfo?) {
                 notif?.title.orEmpty(),
                 color = Color.White,
                 fontSize = 14.sp,
+                lineHeight = 18.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -224,6 +225,7 @@ private fun NotifBack(label: String, notif: NotifInfo?) {
                 notif?.text.orEmpty(),
                 color = Color.White,
                 fontSize = 13.sp,
+                lineHeight = 17.sp,
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis
             )
@@ -232,6 +234,7 @@ private fun NotifBack(label: String, notif: NotifInfo?) {
             if ((notif?.count ?: 0) > 1) "$label · ${notif?.count}" else label,
             color = Color.White.copy(alpha = 0.8f),
             fontSize = 12.sp,
+            lineHeight = 15.sp,
             maxLines = 1
         )
     }
@@ -264,7 +267,7 @@ fun ClockTile(size: TileSize) {
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(12.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
@@ -273,7 +276,7 @@ fun ClockTile(size: TileSize) {
                 fontSize = if (size == TileSize.MEDIUM) 34.sp else 54.sp,
                 fontWeight = FontWeight.Light
             )
-            Text(date, color = Color.White, fontSize = 14.sp, maxLines = 2)
+            Text(date, color = Color.White, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2)
         }
     }
 }
@@ -355,8 +358,8 @@ private fun WeatherBack(w: Weather) {
     ) {
         w.days.take(3).forEachIndexed { i, d ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(names.getOrElse(i) { "" }, color = Color.White, fontSize = 13.sp, maxLines = 1)
-                Text("${d.first}° / ${d.second}°", color = Color.White, fontSize = 13.sp, maxLines = 1)
+                Text(names.getOrElse(i) { "" }, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1)
+                Text("${d.first}° / ${d.second}°", color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1)
             }
         }
     }

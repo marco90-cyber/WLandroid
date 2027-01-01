@@ -56,8 +56,8 @@ if [ "$FOTO" = true ]; then
   dito() { adb shell input motionevent "$1" "$2" "$3"; }
   dito DOWN 154 1312; sleep 1; foto presa
   for x in 200 300 410; do dito MOVE $x 1312; done; sleep 1; foto libera
-  for x in 500 600 700; do dito MOVE $x 1150; done; sleep 1; foto trascina; vivo trascina
-  dito UP 700 1150; sleep 1; foto lasciata
+  for x in 500 600 680; do dito MOVE $x 1130; done; sleep 1; foto trascina; vivo trascina
+  dito UP 680 1130; sleep 1; foto lasciata
   # pallino a metà del lato destro: la cornice segue il dito
   dito DOWN 791 1055; dito MOVE 850 1055; dito MOVE 1020 1055; sleep 1; foto tira; dito UP 1020 1055; sleep 1; foto tirata
   adb shell input tap 1037 1175; sleep 1; foto ciclo; vivo misura
