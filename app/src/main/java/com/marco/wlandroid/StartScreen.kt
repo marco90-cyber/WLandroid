@@ -200,7 +200,7 @@ fun StartScreen(
             leave.snapTo(0f)
         }
     }
-    val tapNow by rememberUpdatedState { k: String ->
+    val tapNow by rememberUpdatedState<(String) -> Unit> { k ->
         val app = apps[if (k.startsWith("gx|")) k.substringAfterLast('|') else k]
         when {
             k == ADD_KEY -> if (!locked) onAddMenu()
@@ -213,7 +213,7 @@ fun StartScreen(
             else -> onLiveClick(k)
         }
     }
-    val onTap = remember { { k: String -> tapNow(k) } }
+    val onTap: (String) -> Unit = remember { { k -> tapNow(k) } }
 
     BoxWithConstraints(Modifier.fillMaxSize().pointerInput(ctl) { startGestures(ctl) }) {
         val screenW = constraints.maxWidth.toFloat()
