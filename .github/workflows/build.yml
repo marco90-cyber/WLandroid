@@ -44,10 +44,10 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set +e
-          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+          gradle testReleaseUnitTest assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            grep -E "^e: |What went wrong|Caused by|Unsupported|Error in|ERROR" -A2 build.log | head -60 | while IFS= read -r l; do echo "::error::${l}"; done
+            grep -E "^e: |FAILED|AssertionError|What went wrong|Caused by|Unsupported|Error in|ERROR" -A2 build.log | head -60 | while IFS= read -r l; do echo "::error::${l}"; done
           fi
           exit $status
 
@@ -72,6 +72,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         env:
           FOTO: ${{ contains(github.event.head_commit.message, '[foto]') }}
+          MISURA: ${{ contains(github.event.head_commit.message, '[misura]') }}
         with:
           api-level: 34
           target: google_apis

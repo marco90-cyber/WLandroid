@@ -15,6 +15,7 @@ vivo() {
     exit 1
   fi
 }
+[ "$MISURA" = true ] && bash .github/misura.sh "$1"
 [ "$FOTO" = true ] && { command -v convert >/dev/null || sudo apt-get install -y -q imagemagick >/dev/null; }
 adb install -r "$1" || exit 1
 adb shell pm grant $P android.permission.READ_CALENDAR
@@ -43,11 +44,28 @@ if [ "$FOTO" = true ]; then
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
   sleep 6; foto tile1; sleep 4; foto tile2; vivo tile
   adb shell input tap 810 790; sleep 2; foto gruppo; adb shell input keyevent KEYCODE_BACK; sleep 2
-  adb shell input swipe 150 1250 150 1250 900; sleep 2; foto modifica
-  adb shell input swipe 150 1250 700 1250 900; sleep 2; foto spostata; vivo sposta
+  # un gesto solo: pressione lunga, trascina, lascia
+  dito() { adb shell input motionevent "$1" "$2" "$3"; }
+  dito DOWN 154 1312; sleep 1; foto presa
+  for x in 200 300 410; do dito MOVE $x 1312; done; sleep 1; foto libera
+  for x in 500 600 700; do dito MOVE $x 1150; done; sleep 1; foto trascina; vivo trascina
+  dito UP 700 1150; sleep 1; foto lasciata
+  # pallino a metà del lato destro: la cornice segue il dito
+  dito DOWN 791 1055; dito MOVE 850 1055; dito MOVE 1020 1055; sleep 1; foto tira; dito UP 1020 1055; sleep 1; foto tirata
+  adb shell input tap 1037 1175; sleep 1; foto ciclo; vivo misura
+  # vicino al bordo la Start scorre da sola
+  dito DOWN 700 1055; dito MOVE 700 1400; dito MOVE 700 2290; sleep 2; foto bordo; dito UP 700 2290; sleep 1; foto fondo; vivo bordo
   adb shell input keyevent KEYCODE_BACK; sleep 1
   adb shell input swipe 950 1700 100 1700 250; sleep 3; adb shell input tap 848 2243; sleep 3; foto opzioni
   adb shell input tap 500 1230; sleep 2; adb shell input swipe 500 1900 500 300 400; sleep 2; foto stile; vivo opzioni
   adb shell input keyevent KEYCODE_HOME; sleep 3; foto casa
+  # vetro con uno sfondo
+  convert -size 1317x2400 -seed 7 plasma:navy-orange wall.jpg
+  for fx in 2 3; do
+    adb shell am force-stop $P; python3 .github/start_esempio.py $fx > wl.xml
+    adb push wall.jpg /data/data/$P/files/wallpaper.jpg; adb push wl.xml $D/wl.xml
+    adb shell "chown $U:$U $D/wl.xml /data/data/$P/files/wallpaper.jpg; restorecon $D/wl.xml /data/data/$P/files/wallpaper.jpg"
+    adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 5; foto vetro$fx; vivo vetro
+  done
 fi
 echo "Prova riuscita"

@@ -48,6 +48,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
@@ -177,6 +178,12 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
     var hasLoc by remember { mutableStateOf(hasLocationPermission(ctx)) }
     var photoUris by remember { mutableStateOf(store.photos) }
     val pager = rememberPagerState { 2 }
+    var beyondPages by remember { mutableIntStateOf(0) }
+    // cresce ogni volta che si comincia ad aprire la lista app: fa ripartire l'ingresso a cascata
+    var listEnter by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction > 0.004f }.collect { if (it) listEnter++ }
+    }
     var isHome by remember { mutableStateOf(isDefaultHome(ctx)) }
     var calAllowed by remember { mutableStateOf(hasCalendarPermission(ctx)) }
     var event by remember { mutableStateOf<CalEvent?>(null) }
@@ -262,7 +269,21 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
     }
     LaunchedEffect(appsTick) {
         if (appsTick > 0) delay(400) // più avvisi di fila (un aggiornamento): si ricarica una volta sola
+        else if (!needsSeed) {
+            // prima le app che stanno sulla Start: compaiono subito, le altre arrivano un attimo dopo
+            val keys = HashSet<String>()
+            for (t in tiles) {
+                keys.add(t.key)
+                if (t.key.startsWith("group:") || t.key.startsWith("cube:")) data.extra(t.key)?.optJSONArray("apps")?.let { a ->
+                    for (i in 0 until a.length()) keys.add(a.optString(i))
+                }
+            }
+            apps = loadApps(ctx, keys)
+        }
         apps = loadApps(ctx)
+        // la lista app si prepara in anticipo, a Start ferma: la prima volta che si apre non perde fotogrammi
+        delay(900)
+        beyondPages = 1
     }
     LaunchedEffect(resumeTick) {
         hasLoc = hasLocationPermission(ctx)
@@ -352,13 +373,17 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
         c.isAppearanceLightNavigationBars = !dark
     }
 
+    val appMap = remember(apps) { apps.associateBy { it.key } }
+    // le tile che si vedono: quelle di app non disponibili non occupano posto
+    val startTiles = tiles.filter { appMap.isEmpty() || isSpecialKey(it.key) || it.key in appMap }
+
     fun setTiles(l: List<Tile>) {
         val fixed = withAddTile(l)
         tiles = fixed
         store.saveTiles(fixed)
     }
 
-    fun addTile(t: Tile) = setTiles(placeNew(tiles, t))
+    fun addTile(t: Tile) = setTiles(placeNew(tiles, t, startTiles))
 
     fun pin(app: AppInfo) {
         if (tiles.none { it.key == app.key }) addTile(Tile(app.key, 1, 1))
@@ -371,7 +396,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
             t.key.removePrefix("widget:").toIntOrNull()?.let { widgets.remove(it) }
         }
         data.cleanup(t.key)
-        setTiles(tiles.filter { it.key != t.key })
+        setTiles(withoutTile(tiles, t.key, startTiles))
     }
 
     fun addContact(uri: Uri) {
@@ -558,8 +583,6 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
         }
     }
 
-    val appMap = remember(apps) { apps.associateBy { it.key } }
-
     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme(), typography = WpTypography) {
         Box(
             Modifier
@@ -572,6 +595,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
             HorizontalPager(
                 state = pager,
                 userScrollEnabled = !editing && !moveMode,
+                beyondViewportPageCount = beyondPages,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
               Box(
@@ -598,6 +622,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                   Box(Modifier.fillMaxSize().onGloballyPositioned { c -> wr?.origin = c.positionInRoot() }) {
                     if (wr != null) WallpaperLayer(wr, fxs.wallDim / 100f, fxs.wallBlur.dp)
                     StartScreen(
+                        active = pager.currentPage == 0,
                         enterTick = resumeTick,
                         homeTick = homeTick,
                         event = event,
@@ -659,6 +684,8 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                   }
                 } else {
                     AppListScreen(
+                        active = pager.currentPage == 1,
+                        enterTick = listEnter,
                         apps = apps,
                         accent = accent,
                         fg = fg,
@@ -723,7 +750,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
         }
         if (showLayout) {
             LayoutOverview(
-                tiles = tiles,
+                tiles = startTiles,
                 accent = accent,
                 wallpaper = wallCtl.bitmap,
                 locked = locked,

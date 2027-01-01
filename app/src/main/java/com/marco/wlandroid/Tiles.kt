@@ -175,7 +175,7 @@ fun TileGlyph(icon: ImageVector, label: String?, size: TileSize) {
 
 @Composable
 private fun AppFront(app: AppInfo, size: TileSize, notif: NotifInfo?) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
         val small = size == TileSize.SMALL
         val fraction = if (!small) 0.5f else if (TileUi.smallNames) 0.52f else 0.62f
         AppIcon(
@@ -183,7 +183,7 @@ private fun AppFront(app: AppInfo, size: TileSize, notif: NotifInfo?) {
             Modifier
                 .align(Alignment.Center)
                 .offset(y = glyphLift(small))
-                .size(minOf(maxWidth, maxHeight) * fraction)
+                .fillMaxSize(fraction)
         )
         TileName(app.label, small)
         if (notif != null) {

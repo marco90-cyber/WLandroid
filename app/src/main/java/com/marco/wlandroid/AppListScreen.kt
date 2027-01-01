@@ -82,7 +82,9 @@ fun AppListScreen(
     grid: Boolean,
     onGrid: (Boolean) -> Unit,
     onSettings: () -> Unit,
-    glass: Boolean = false
+    glass: Boolean = false,
+    active: Boolean = true,
+    enterTick: Int = 1
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -108,7 +110,17 @@ fun AppListScreen(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var jump by remember { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler(searching) {
+    // la pagina resta pronta anche quando non si vede: uscendo si chiudono ricerca e menu
+    androidx.compose.runtime.LaunchedEffect(active) {
+        if (!active) {
+            searching = false
+            query = ""
+            menuFor = null
+            sortMenu = false
+            jump = false
+        }
+    }
+    androidx.activity.compose.BackHandler(active && searching) {
         searching = false
         query = ""
     }
@@ -127,9 +139,11 @@ fun AppListScreen(
         val cell: @Composable (AppInfo) -> Unit = { app ->
             // ingresso a cascata (turnstile) delle prime app quando si apre la lista
             val idx = remember(app.key) { shown.indexOfFirst { it.key == app.key } }
-            val animIn = remember(app.key) { idx in 0..13 && !listState.isScrollInProgress && listState.firstVisibleItemIndex < 2 }
-            val ent = remember(app.key) { androidx.compose.animation.core.Animatable(if (animIn) 0f else 1f) }
-            androidx.compose.runtime.LaunchedEffect(app.key) {
+            val animIn = remember(app.key, enterTick) {
+                enterTick > 0 && idx in 0..13 && !listState.isScrollInProgress && listState.firstVisibleItemIndex < 2
+            }
+            val ent = remember(app.key, enterTick) { androidx.compose.animation.core.Animatable(if (animIn) 0f else 1f) }
+            androidx.compose.runtime.LaunchedEffect(app.key, enterTick) {
                 if (animIn) {
                     kotlinx.coroutines.delay(idx * 26L)
                     ent.animateTo(1f, androidx.compose.animation.core.tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing))

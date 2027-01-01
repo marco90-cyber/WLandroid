@@ -14,50 +14,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class TileSize(val w: Int, val h: Int) {
-    SMALL(1, 1), MEDIUM(2, 2), WIDE(4, 2), LARGE(4, 4)
-}
-
-
-/** key = "pkg/class" for apps, "live:clock" for the live clock tile. */
-data class Tile(
-    val key: String,
-    val w: Int,
-    val h: Int,
-    val color: Int? = null,
-    val label: String? = null,
-    /** Posizione sulla griglia (colonna, riga). -1 = da assegnare. */
-    val col: Int = -1,
-    val row: Int = -1
-) {
-    /** Classe di dimensione usata dai contenuti per scegliere font e layout. */
-    val size: TileSize
-        get() = when {
-            w == 1 && h == 1 -> TileSize.SMALL
-            w * h <= 4 -> TileSize.MEDIUM
-            else -> TileSize.WIDE
-        }
-
-    /** Etichetta di sezione a tutta larghezza (key = "hdr:Titolo"). */
-    val isHeader: Boolean get() = key.startsWith("hdr:")
-}
-
 data class AppInfo(val label: String, val pkg: String, val cls: String, val icon: ImageBitmap, val mono: ImageBitmap? = null) {
     val key: String get() = "$pkg/$cls"
-}
-
-const val BASE_COLUMNS = 4
-
-/** Colonne attualmente disponibili: 4 in verticale, di più in orizzontale a tutto schermo. */
-var COLUMNS = 4
-
-fun isSpecialKey(k: String): Boolean =
-    listOf("sys:", "hdr:", "live:", "widget:", "act:", "link:", "contact:", "cube:", "group:").any { k.startsWith(it) }
-
-/** Nome visibile di un divisore: key = "hdr:<uid>|<nome>" oppure "hdr:<nome>". */
-fun headerName(key: String): String {
-    val r = key.removePrefix("hdr:")
-    return if (r.contains('|')) r.substringAfter('|') else r
 }
 
 /** True se il tile ha un'etichetta testuale che si può rinominare. */
@@ -66,121 +24,6 @@ fun supportsLabel(key: String, isApp: Boolean): Boolean =
         key.startsWith("group:") || key.startsWith("sys:apps") || key.startsWith("hdr:")
 
 fun newUid(): String = java.lang.Long.toString(System.nanoTime(), 36)
-const val ADD_KEY = "sys:add"
-
-/** Assegna le posizioni mancanti e garantisce che la tile "+" sia sempre presente. */
-fun withAddTile(l: List<Tile>): List<Tile> {
-    val a = if (l.any { it.col < 0 || it.row < 0 }) autoPlace(l) else l
-    if (a.any { it.key == ADD_KEY }) return a
-    val bottom = a.maxOfOrNull { it.row + it.h } ?: 0
-    return a + Tile(ADD_KEY, 1, 1, col = 0, row = bottom)
-}
-
-// ---------- Griglia libera: ogni tile ha la propria posizione ----------
-
-private fun isFree(others: List<Tile>, col: Int, row: Int, w: Int, h: Int): Boolean =
-    others.none { it.col < col + w && col < it.col + it.w && it.row < row + h && row < it.row + it.h }
-
-/** Primo spazio libero (colonna, riga), cercando per righe a partire da (fromCol, fromRow). */
-fun findFree(others: List<Tile>, w: Int, h: Int, fromRow: Int, fromCol: Int): Pair<Int, Int> {
-    var r = fromRow
-    var c = fromCol
-    while (true) {
-        if (c + w > COLUMNS) {
-            r++
-            c = 0
-            continue
-        }
-        if (isFree(others, c, r, w, h)) return c to r
-        c++
-    }
-}
-
-fun overlaps(a: Tile, b: Tile): Boolean =
-    a.col < b.col + b.w && b.col < a.col + a.w && a.row < b.row + b.h && b.row < a.row + a.h
-
-/**
- * Assegna una posizione alle tile che non ce l'hanno, nell'ordine della lista (come il vecchio
- * impilamento): un divisore va su una riga nuova e le tile successive ripartono sotto di esso.
- */
-fun autoPlace(tiles: List<Tile>): List<Tile> {
-    val out = ArrayList<Tile>(tiles.size)
-    val occ = ArrayList<Tile>()
-    var baseRow = 0
-    for (t in tiles) {
-        val placed = when {
-            t.col >= 0 && t.row >= 0 -> t
-            t.isHeader -> {
-                val bottom = occ.maxOfOrNull { it.row + it.h } ?: 0
-                val (c, r) = findFree(occ, t.w, t.h, maxOf(bottom, baseRow), 0)
-                t.copy(col = c, row = r)
-            }
-            else -> {
-                val (c, r) = findFree(occ, t.w, t.h, baseRow, 0)
-                t.copy(col = c, row = r)
-            }
-        }
-        if (placed.isHeader) baseRow = placed.row + 1
-        out.add(placed)
-        occ.add(placed)
-    }
-    return out
-}
-
-/**
- * La tile `movedKey` è già nella sua nuova posizione/dimensione: le tile che la sovrappongono
- * vengono spinte verso il basso (a cascata). Gli spazi lasciati vuoti restano vuoti.
- */
-fun resolveLayout(tiles: List<Tile>, movedKey: String): List<Tile> {
-    val moved = tiles.firstOrNull { it.key == movedKey } ?: return tiles
-    val settled = arrayListOf(moved)
-    val result = HashMap<String, Tile>()
-    result[movedKey] = moved
-    val others = tiles.filter { it.key != movedKey }.sortedWith(compareBy({ it.row }, { it.col }))
-    // se un divisore viene spinto in basso, la sua sezione scende con lui (non resta sopra il titolo)
-    var shift = 0
-    for (x in others) {
-        var cur = if (shift > 0) x.copy(row = x.row + shift) else x
-        var guard = 0
-        while (guard++ < 500) {
-            val hit = settled.firstOrNull { overlaps(cur, it) } ?: break
-            cur = cur.copy(row = hit.row + hit.h)
-        }
-        if (cur.isHeader) shift = maxOf(shift, cur.row - x.row)
-        settled.add(cur)
-        result[cur.key] = cur
-    }
-    return tiles.map { result[it.key] ?: it }
-}
-
-/** Mette la tile `key` in testa alla lista: è quella con la priorità quando due tile si sovrappongono. */
-fun toFront(tiles: List<Tile>, key: String): List<Tile> {
-    val t = tiles.firstOrNull { it.key == key } ?: return tiles
-    return listOf(t) + tiles.filter { it.key != key }
-}
-
-/**
- * Posizioni mostrate: le posizioni salvate sono quelle "volute"; le tile sovrapposte (la prima della
- * lista ha la priorità) vengono spinte in basso solo a video, e tornano al loro posto appena si libera spazio.
- */
-fun resolveAll(tiles: List<Tile>): List<Tile> {
-    val first = tiles.firstOrNull() ?: return tiles
-    return resolveLayout(tiles, first.key)
-}
-
-/** Aggiunge una nuova tile nel primo spazio libero a partire dal "+", poi sposta il "+" dopo di essa. */
-fun placeNew(tiles: List<Tile>, t: Tile): List<Tile> {
-    val shown = resolveAll(tiles)
-    val plus = shown.firstOrNull { it.key == ADD_KEY }
-    val base = shown.filter { it.key != ADD_KEY }
-    val bottom = base.maxOfOrNull { it.row + it.h } ?: 0
-    val (sc, sr) = if (plus != null && plus.col >= 0) plus.col to plus.row else 0 to bottom
-    val (c, r) = findFree(base, t.w, t.h, sr, sc)
-    val placed = t.copy(col = c, row = r)
-    val (pc, pr) = findFree(base + placed, 1, 1, r, c + t.w)
-    val others = tiles.filter { it.key != ADD_KEY && it.key != placed.key }
-    return listOf(placed) + others + (plus ?: Tile(ADD_KEY, 1, 1)).copy(col = pc, row = pr)
-}
 
 // ---------- Start predefinita ----------
 
@@ -268,7 +111,9 @@ class Store(ctx: Context) {
                         if (o.has("c")) o.getInt("c") else null,
                         if (o.has("l")) o.getString("l") else null,
                         o.optInt("x", -1),
-                        o.optInt("y", -1)
+                        o.optInt("y", -1),
+                        o.optInt("hx", -1),
+                        o.optInt("hy", -1)
                     )
                 } else {
                     val sz = TileSize.valueOf(o.getString("s"))
@@ -286,6 +131,7 @@ class Store(ctx: Context) {
             val o = JSONObject().put("k", t.key).put("w", t.w).put("h", t.h).put("x", t.col).put("y", t.row)
             t.color?.let { o.put("c", it) }
             t.label?.let { o.put("l", it) }
+            if (t.homeRow >= 0) o.put("hx", t.homeCol).put("hy", t.homeRow)
             a.put(o)
         }
         p.edit().putString("tiles", a.toString()).apply()
@@ -369,12 +215,13 @@ class Store(ctx: Context) {
         set(v) = p.edit().putString("photos", v.joinToString("\n")).apply()
 }
 
-/** Elenco delle app con le icone, caricate in parallelo. */
-suspend fun loadApps(ctx: Context): List<AppInfo> = withContext(Dispatchers.Default) {
+/** Elenco delle app con le icone, caricate in parallelo; [only]: solo queste (quelle sulla Start, per mostrarle subito). */
+suspend fun loadApps(ctx: Context, only: Set<String>? = null): List<AppInfo> = withContext(Dispatchers.Default) {
     val pm = ctx.packageManager
     val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     pm.queryIntentActivities(intent, 0)
         .filter { it.activityInfo.packageName != ctx.packageName }
+        .filter { only == null || "${it.activityInfo.packageName}/${it.activityInfo.name}" in only }
         .map { r ->
             async {
                 try {

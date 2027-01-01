@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -48,8 +49,8 @@ android {
     buildFeatures {
         compose = true
     }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -61,12 +62,17 @@ android {
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2024.06.00"))
-    implementation("com.github.marco90-cyber:MLTheme:1.0.0")
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("com.github.marco90-cyber:MLTheme:1.0.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.activity:activity-compose:1.9.0")
+    implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.core:core-ktx:1.13.1")
+    // Profilo di avvio, come in MLauncher: anche senza Play Store l'app viene compilata in anticipo sul telefono,
+    // con le regole di app/src/main/baseline-prof.txt e quelle delle librerie Compose
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
+
+    testImplementation("junit:junit:4.13.2")
 }

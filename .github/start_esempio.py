@@ -1,5 +1,5 @@
 """Preferenze di esempio per la prova sull'emulatore: una Start con tutte le tile dinamiche."""
-import json, time
+import json, sys, time
 from xml.sax.saxutils import escape
 
 G = "com.google.android."
@@ -29,4 +29,6 @@ prefs = {
 print("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>")
 for k, v in prefs.items():
     print(f'<string name="{k}">{escape(v)}</string>')
+if len(sys.argv) > 1:
+    print(f'<int name="tileFx" value="{sys.argv[1]}" />\n<boolean name="rounded" value="true" />')
 print("</map>")

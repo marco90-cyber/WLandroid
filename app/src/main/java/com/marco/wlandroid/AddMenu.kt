@@ -174,40 +174,6 @@ fun ActionPickerDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** Contenuto di un "Gruppo di tile": griglia di app da aprire. */
-@Composable
-fun GroupDialog(name: String, apps: List<AppInfo>, onOpen: (AppInfo) -> Unit, onDismiss: () -> Unit) {
-    Sheet(name.uppercase().ifBlank { "GRUPPO" }, onDismiss) {
-        Spacer(Modifier.height(8.dp))
-        apps.chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEach { app ->
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpen(app) }
-                            .padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Image(app.icon, app.label, Modifier.size(48.dp))
-                        Text(
-                            app.label,
-                            color = SheetText,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            textAlign = TextAlign.Center,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-}
-
 @Composable
 fun TextInputDialog(
     title: String,

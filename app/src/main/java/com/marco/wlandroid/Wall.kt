@@ -31,9 +31,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -45,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 // =====================================================================
 //  Sfondo gestito da MLauncher
@@ -67,7 +71,63 @@ class WallRender(
     val dw = bmp.width * scale
     val dh = bmp.height * scale
     val offY = -(dh - screenH) / 2f
+    private val blurs = HashMap<Int, ImageBitmap>()
+
+    /**
+     * Lo sfondo già sfocato, in piccolo (1/8 dello schermo): le tile di vetro ne disegnano un pezzo, invece di rifare
+     * la sfocatura ognuna a ogni fotogramma mentre la Start scorre.
+     */
+    fun blurred(radiusPx: Int): ImageBitmap = blurs.getOrPut(radiusPx) {
+        if (blurs.size > 3) blurs.clear()
+        smallBlur(bmp.asAndroidBitmap(), (dw / 8f).roundToInt().coerceAtLeast(1), (dh / 8f).roundToInt().coerceAtLeast(1), radiusPx / 8f)
+    }
+
     fun offX(): Float = -(dw - screenW) * (if (parallax) scrollOf().coerceIn(0f, 1f) else 0.5f)
+}
+
+/** Rimpicciolisce [src] a [w] x [h] e lo sfoca con tre passate di media: in pratica una sfocatura gaussiana. */
+private fun smallBlur(src: Bitmap, w: Int, h: Int, radius: Float): ImageBitmap {
+    var b = if (src.config == Bitmap.Config.HARDWARE) src.copy(Bitmap.Config.ARGB_8888, false) else src
+    // si dimezza a passi, così l'immagine piccola non è sgranata
+    while (b.width > w * 2 && b.height > h * 2) b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
+    b = Bitmap.createScaledBitmap(b, w, h, true)
+    val px = IntArray(w * h)
+    b.getPixels(px, 0, w, 0, 0, w, h)
+    val sigma = 0.57735f * radius + 0.5f
+    val r = ((sqrt(4f * sigma * sigma + 1f) - 1f) / 2f).roundToInt().coerceAtLeast(1)
+    val tmp = IntArray(px.size)
+    repeat(3) {
+        boxBlur(px, tmp, w, h, r)
+        boxBlur(tmp, px, h, w, r)
+    }
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    out.setPixels(px, 0, w, 0, 0, w, h)
+    return out.asImageBitmap()
+}
+
+/** Media mobile sulle righe di [a]; il risultato va in [o] con righe e colonne scambiate. */
+private fun boxBlur(a: IntArray, o: IntArray, w: Int, h: Int, r: Int) {
+    val n = 2 * r + 1
+    for (y in 0 until h) {
+        var sr = 0
+        var sg = 0
+        var sb = 0
+        val row = y * w
+        for (i in -r..r) {
+            val p = a[row + i.coerceIn(0, w - 1)]
+            sr += p shr 16 and 255
+            sg += p shr 8 and 255
+            sb += p and 255
+        }
+        for (x in 0 until w) {
+            o[x * h + y] = (255 shl 24) or (sr / n shl 16) or (sg / n shl 8) or (sb / n)
+            val p = a[row + (x + r + 1).coerceAtMost(w - 1)]
+            val q = a[row + (x - r).coerceAtLeast(0)]
+            sr += (p shr 16 and 255) - (q shr 16 and 255)
+            sg += (p shr 8 and 255) - (q shr 8 and 255)
+            sb += (p and 255) - (q and 255)
+        }
+    }
 }
 
 /** Sfondo corrente (null = sfondo di Android, che il Launcher non può leggere). */
@@ -220,38 +280,24 @@ fun GlassLayer(
     Box(modifier.onGloballyPositioned { pos = it.positionInRoot() }) {
         // 1) pezzo di sfondo sfocato / piegato
         if (wall != null) {
+            val soft = remember(wall, blurPx.roundToInt()) { wall.blurred(blurPx.roundToInt()) }
+            val bend = lens && shader != null && Build.VERSION.SDK_INT >= 33
             Canvas(
                 Modifier.fillMaxSize().graphicsLayer {
                     clip = true
                     this.shape = shape
-                    val r = cornerPx.coerceAtMost(size.minDimension / 2f)
-                    var effect: android.graphics.RenderEffect =
-                        android.graphics.RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-                    if (lens && shader != null && Build.VERSION.SDK_INT >= 33 && size.width > 1f) {
+                    if (bend && shader != null && Build.VERSION.SDK_INT >= 33 && size.width > 1f) {
                         shader.setFloatUniform("size", size.width, size.height)
-                        shader.setFloatUniform("radius", r)
+                        shader.setFloatUniform("radius", cornerPx.coerceAtMost(size.minDimension / 2f))
                         shader.setFloatUniform("depth", depthPx)
-                        effect = android.graphics.RenderEffect.createChainEffect(
-                            android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content"), effect
-                        )
+                        renderEffect = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
                     }
-                    renderEffect = effect.asComposeRenderEffect()
                 }
             ) {
-                if (size.width > 1f && size.height > 1f) {
-                    val sx = (pos.x - wall.origin.x - wall.offX()) / wall.scale
-                    val sy = (pos.y - wall.origin.y - wall.offY) / wall.scale
-                    val sw = size.width / wall.scale
-                    val sh = size.height / wall.scale
-                    val left = sx.roundToInt().coerceIn(0, max(0, wall.bmp.width - 1))
-                    val top = sy.roundToInt().coerceIn(0, max(0, wall.bmp.height - 1))
-                    val w = sw.roundToInt().coerceIn(1, wall.bmp.width - left)
-                    val h = sh.roundToInt().coerceIn(1, wall.bmp.height - top)
-                    drawImage(
-                        wall.bmp, srcOffset = IntOffset(left, top), srcSize = IntSize(w, h),
-                        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                    )
-                }
+                withTransform({
+                    translate(wall.origin.x + wall.offX() - pos.x, wall.origin.y + wall.offY - pos.y)
+                    scale(wall.dw / soft.width, wall.dh / soft.height, Offset.Zero)
+                }) { drawImage(soft) }
             }
         }
         // 2) velatura, tinta, riflesso e bordo luminoso (non sfocati)

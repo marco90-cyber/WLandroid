@@ -203,7 +203,7 @@ fun LayoutOverview(
                     if (wallpaper != null) {
                         Image(wallpaper, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
-                    val shown = resolveAll(tiles)
+                    val shown = remember(tiles) { shownLayout(tiles) }
                     Canvas(Modifier.fillMaxSize().clipToBounds()) {
                         val pad = size.width * 0.04f
                         val gap = size.width * 0.018f
