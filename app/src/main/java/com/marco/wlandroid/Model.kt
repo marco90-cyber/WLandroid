@@ -175,6 +175,40 @@ class Store(ctx: Context) {
         get() = p.getBoolean("smallNames", true)
         set(v) = p.edit().putBoolean("smallNames", v).apply()
 
+    /** immagine di sfondo visibile solo dentro le tile */
+    var wallTiles: Boolean
+        get() = p.getBoolean("wallTiles", false)
+        set(v) = p.edit().putBoolean("wallTiles", v).apply()
+
+    /** colonne in verticale: 4, oppure 6 con "Mostra più riquadri" */
+    var columns: Int
+        get() = if (p.getInt("columns", BASE_COLUMNS) == 6) 6 else BASE_COLUMNS
+        set(v) = p.edit().putInt("columns", v).apply()
+
+    /** la tile Foto mostra da sola le ultime foto scattate */
+    var photoAuto: Boolean
+        get() = p.getBoolean("photoAuto", true)
+        set(v) = p.edit().putBoolean("photoAuto", v).apply()
+
+    /** dove stavano le tile l'ultima volta con [cols] colonne */
+    fun spots(cols: Int): Map<String, Spot> = try {
+        val o = JSONObject(p.getString("spots$cols", null) ?: "{}")
+        o.keys().asSequence().associateWith { k ->
+            val a = o.getJSONArray(k)
+            Spot(a.getInt(0), a.getInt(1), a.getInt(2), a.getInt(3), a.getInt(4), a.getInt(5))
+        }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    fun saveSpots(cols: Int, tiles: List<Tile>) {
+        val o = JSONObject()
+        for (t in tiles) o.put(t.key, JSONArray(listOf(t.col, t.row, t.homeCol, t.homeRow, t.w, t.h)))
+        p.edit().putString("spots$cols", o.toString()).apply()
+    }
+
+    fun clearSpots() = p.edit().remove("spots4").remove("spots6").apply()
+
     var wallDim: Int
         get() = p.getInt("wallDim", 0)
         set(v) = p.edit().putInt("wallDim", v).apply()

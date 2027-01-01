@@ -20,6 +20,8 @@ T = [
     ("live:calendar#", 1, 1, 1, 4), ("hdr:a|Altro", 4, 1, 0, 5),
     (APP["set"], 1, 1, 0, 6), (APP["cal"], 1, 1, 1, 6), ("live:notif", 2, 1, 2, 6), ("sys:add", 1, 1, 0, 7),
 ]
+if "foto=1" in sys.argv:
+    T = [("live:photos", *t[1:]) if t[0] == APP["yt"] else t for t in T]
 tiles = [dict(k=k, w=w, h=h, x=x, y=y) for k, w, h, x, y in T if not k.endswith("#")]
 meteo = dict(t=7, c=61, u=int(time.time() * 1000), d=[[2, 9], [1, 8], [-1, 6]])
 prefs = {
@@ -29,6 +31,10 @@ prefs = {
 print("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>")
 for k, v in prefs.items():
     print(f'<string name="{k}">{escape(v)}</string>')
-if len(sys.argv) > 1:
-    print(f'<int name="tileFx" value="{sys.argv[1]}" />\n<boolean name="rounded" value="true" />')
+# opzioni: nome=valore (numeri e true/false); foto=1 mette la tile Foto al posto di YouTube
+for a in sys.argv[1:]:
+    k, v = a.split("=")
+    if k != "foto":
+        kind = "boolean" if v in ("true", "false") else "int"
+        print(f'<{kind} name="{k}" value="{v}" />')
 print("</map>")

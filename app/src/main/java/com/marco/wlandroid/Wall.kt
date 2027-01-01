@@ -34,7 +34,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -63,14 +65,27 @@ class WallRender(
     val screenW: Float,
     val screenH: Float,
     val parallax: Boolean,
+    /** l'immagine si vede solo dentro le tile, come su Windows Phone 8.1 */
+    val tilesOnly: Boolean = false,
     private val scrollOf: () -> Float
 ) {
     /** posizione (nella finestra) dell'angolo in alto a sinistra dell'area dove è disegnato lo sfondo */
     var origin by mutableStateOf(Offset.Zero)
-    val scale = max(screenW * (if (parallax) WALL_WIDE else 1f) / bmp.width, screenH / bmp.height)
+    private val tall = if (tilesOnly && parallax) 1.14f else 1f
+    val scale = max(screenW * (if (parallax) WALL_WIDE else 1f) / bmp.width, screenH * tall / bmp.height)
     val dw = bmp.width * scale
     val dh = bmp.height * scale
-    val offY = -(dh - screenH) / 2f
+
+    /** quanto è scorsa la Start, da 0 a 1 */
+    var startScroll: () -> Float = { 0f }
+
+    fun offY(): Float {
+        val slack = dh - screenH
+        if (tall == 1f) return -slack / 2f
+        val travel = minOf(slack, screenH * (tall - 1f))
+        return -(slack - travel) / 2f - travel * startScroll().coerceIn(0f, 1f)
+    }
+
     private val blurs = HashMap<Int, ImageBitmap>()
 
     /**
@@ -199,13 +214,25 @@ fun builtinWall(key: String, w: Int, h: Int): Bitmap {
     return bm
 }
 
+/** Il pezzo di sfondo che sta dietro a un elemento con l'angolo in [at] (sullo schermo); [soft]: la versione sfocata. */
+fun DrawScope.wallPiece(w: WallRender, at: Offset, soft: ImageBitmap?, dim: Float) {
+    val b = soft ?: w.bmp
+    clipRect {
+        withTransform({
+            translate(w.origin.x + w.offX() - at.x, w.origin.y + w.offY() - at.y)
+            scale(w.dw / b.width, w.dh / b.height, Offset.Zero)
+        }) { drawImage(b) }
+    }
+    if (dim > 0f) drawRect(Color.Black.copy(alpha = dim.coerceAtMost(1f)))
+}
+
 /** Lo sfondo disegnato dietro la Home: parallasse, sfocatura e oscuramento. */
 @Composable
 fun WallpaperLayer(w: WallRender, dim: Float, blur: Dp) {
     Canvas(Modifier.fillMaxSize().then(if (blur > 0.dp) Modifier.blur(blur) else Modifier)) {
         drawImage(
             w.bmp,
-            dstOffset = IntOffset(w.offX().roundToInt(), w.offY.roundToInt()),
+            dstOffset = IntOffset(w.offX().roundToInt(), w.offY().roundToInt()),
             dstSize = IntSize(w.dw.roundToInt(), w.dh.roundToInt())
         )
         if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
@@ -295,7 +322,7 @@ fun GlassLayer(
                 }
             ) {
                 withTransform({
-                    translate(wall.origin.x + wall.offX() - pos.x, wall.origin.y + wall.offY - pos.y)
+                    translate(wall.origin.x + wall.offX() - pos.x, wall.origin.y + wall.offY() - pos.y)
                     scale(wall.dw / soft.width, wall.dh / soft.height, Offset.Zero)
                 }) { drawImage(soft) }
             }

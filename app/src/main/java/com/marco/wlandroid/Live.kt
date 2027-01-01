@@ -3,14 +3,20 @@ package com.marco.wlandroid
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
+import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.CancellationSignal
+import android.provider.MediaStore
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
@@ -191,6 +197,48 @@ suspend fun findLocation(ctx: Context): Pair<Double, Double>? {
 }
 
 // ---------- Foto ----------
+
+/** Permessi per leggere le foto; da Android 14 basta anche l'accesso alle sole foto scelte. */
+val PHOTO_PERMISSIONS: Array<String> = when {
+    Build.VERSION.SDK_INT >= 34 ->
+        arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+    Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+    else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+}
+
+fun hasPhotoPermission(ctx: Context): Boolean =
+    PHOTO_PERMISSIONS.any { ctx.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+/** Le ultime foto scattate (cartella della fotocamera, senza schermate); se non ce ne sono, le ultime immagini. */
+suspend fun recentPhotos(ctx: Context, max: Int = 12): List<ImageBitmap> = withContext(Dispatchers.IO) {
+    fun query(where: String?, args: Array<String>?): List<Uri> = try {
+        val q = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, where)
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+            putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DATE_ADDED))
+            putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+            putInt(ContentResolver.QUERY_ARG_LIMIT, max)
+        }
+        val base = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        ctx.contentResolver.query(base, arrayOf(MediaStore.Images.Media._ID), q, null)?.use { c ->
+            val l = ArrayList<Uri>()
+            while (c.moveToNext()) l.add(ContentUris.withAppendedId(base, c.getLong(0)))
+            l
+        } ?: emptyList()
+    } catch (e: Exception) {
+        emptyList()
+    }
+    val path = MediaStore.Images.Media.RELATIVE_PATH
+    query("$path LIKE ? AND $path NOT LIKE ?", arrayOf("DCIM/%", "%creenshot%"))
+        .ifEmpty { query(null, null) }
+        .mapNotNull { u ->
+            try {
+                ctx.contentResolver.loadThumbnail(u, Size(720, 720), null).asImageBitmap()
+            } catch (e: Exception) {
+                null
+            }
+        }
+}
 
 fun loadThumb(ctx: Context, uri: Uri, max: Int = 600): ImageBitmap? {
     return try {

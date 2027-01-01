@@ -59,11 +59,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-val AccentPalette = listOf(
-    0xFFA4C400, 0xFF60A917, 0xFF00ABA9, 0xFF1BA1E2,
-    0xFF0050EF, 0xFF6A00FF, 0xFFAA00FF, 0xFFD80073,
-    0xFFE51400, 0xFFFA6800, 0xFFF0A30A, 0xFF647687
-).map { Color(it) }
+/** I 20 colori di Windows Phone, con i loro nomi. */
+val WP_COLORS: List<Pair<String, Color>> = listOf(
+    "Lime" to 0xFFA4C400, "Verde" to 0xFF60A917, "Smeraldo" to 0xFF008A00, "Verde acqua" to 0xFF00ABA9, "Ciano" to 0xFF1BA1E2,
+    "Cobalto" to 0xFF0050EF, "Indaco" to 0xFF6A00FF, "Viola" to 0xFFAA00FF, "Rosa" to 0xFFF472D0, "Magenta" to 0xFFD80073,
+    "Cremisi" to 0xFFA20025, "Rosso" to 0xFFE51400, "Arancione" to 0xFFFA6800, "Ambra" to 0xFFF0A30A, "Giallo" to 0xFFE3C800,
+    "Marrone" to 0xFF825A2C, "Oliva" to 0xFF6D8764, "Acciaio" to 0xFF647687, "Malva" to 0xFF76608A, "Talpa" to 0xFF87794E
+).map { (n, c) -> n to Color(c) }
 
 private val ACCENTS = Regex("\\p{Mn}+")
 
@@ -481,51 +483,6 @@ fun AppListScreen(
         }
         }
     }
-}
-
-@Composable
-fun SettingsDialog(
-    accent: Color,
-    dark: Boolean,
-    onAccent: (Color) -> Unit,
-    onDark: (Boolean) -> Unit,
-    onNotifAccess: () -> Unit,
-    onResetLayout: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
-        title = { Text("Impostazioni") },
-        text = {
-            androidx.compose.foundation.layout.Column {
-                Text("Colore tile")
-                Spacer(Modifier.size(8.dp))
-                AccentPalette.chunked(6).forEach { row ->
-                    Row(Modifier.padding(vertical = 3.dp)) {
-                        row.forEach { c ->
-                            Box(
-                                Modifier
-                                    .padding(end = 6.dp)
-                                    .size(34.dp)
-                                    .background(c)
-                                    .then(if (c == accent) Modifier.border(3.dp, Color.White) else Modifier)
-                                    .clickable { onAccent(c) }
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.size(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Tema scuro", Modifier.weight(1f))
-                    WSwitch(checked = dark, onCheckedChange = onDark)
-                }
-                Spacer(Modifier.size(8.dp))
-                TextButton(onClick = onNotifAccess) { Text("Accesso alle notifiche") }
-                TextButton(onClick = onResetLayout) { Text("Ripristina Start predefinita") }
-            }
-        }
-    )
 }
 
 fun openAppInfo(ctx: Context, pkg: String) {

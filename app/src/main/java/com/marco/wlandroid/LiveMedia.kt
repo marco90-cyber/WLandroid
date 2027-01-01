@@ -257,6 +257,9 @@ fun openPackage(ctx: Context, pkg: String) {
     ctx.packageManager.getLaunchIntentForPackage(pkg)?.let { openIntent(ctx, it) }
 }
 
+/** Apre la galleria del telefono. */
+fun openGallery(ctx: Context) = openIntent(ctx, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY))
+
 private fun openIntent(ctx: Context, i: Intent) {
     try {
         ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

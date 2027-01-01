@@ -27,6 +27,8 @@ class FxSettings(private val st: Store) {
         private set
     var wallParallax by mutableStateOf(st.wallParallax)
         private set
+    var wallTiles by mutableStateOf(st.wallTiles)
+        private set
     var tileFx by mutableIntStateOf(st.tileFx)
         private set
     var fxStrength by mutableIntStateOf(st.fxStrength)
@@ -35,6 +37,7 @@ class FxSettings(private val st: Store) {
     fun updateWallDim(v: Int) { wallDim = v; st.wallDim = v }
     fun updateWallBlur(v: Int) { wallBlur = v; st.wallBlur = v }
     fun updateWallParallax(v: Boolean) { wallParallax = v; st.wallParallax = v }
+    fun updateWallTiles(v: Boolean) { wallTiles = v; st.wallTiles = v }
     fun updateTileFx(v: Int) { tileFx = v; st.tileFx = v }
     fun updateFxStrength(v: Int) { fxStrength = v; st.fxStrength = v }
 }

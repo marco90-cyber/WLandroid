@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -260,12 +261,7 @@ fun MultiAppPicker(
 // ---------- Opzioni della singola tile ----------
 
 /** Colori in stile Windows Phone per le tile. */
-val TILE_COLORS: List<Int> = listOf(
-    0xFFA4C400, 0xFF60A917, 0xFF008A00, 0xFF00ABA9, 0xFF1BA1E2,
-    0xFF0050EF, 0xFF6A00FF, 0xFFAA00FF, 0xFFF472D0, 0xFFD80073,
-    0xFFA20025, 0xFFE51400, 0xFFFA6800, 0xFFF0A30A, 0xFFD8C100,
-    0xFF825A2C, 0xFF6D8764, 0xFF647687, 0xFF76608A, 0xFF87794E
-).map { it.toInt() }
+val TILE_COLORS: List<Int> = WP_COLORS.map { it.second.toArgb() }
 
 @Composable
 fun OptionsDialog(showLabel: Boolean, onStyle: () -> Unit, onLabel: () -> Unit, onDismiss: () -> Unit) {

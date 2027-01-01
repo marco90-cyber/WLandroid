@@ -128,6 +128,41 @@ class GridLogicTest {
         assertEquals(6 to 0, shownLayout(commitLayout(l, v), 8).at("B"))
     }
 
+    @Test fun passare_a_6_colonne_e_tornare_a_4() {
+        repeat(1500) { n ->
+            val rnd = Random(n)
+            val l = shownLayout(random(rnd) + t("widget:1", 0, 40, 3, 2), 4)
+            val six = reflow(l, 4, 6)
+            for (i in six.indices) for (j in 0 until i) assertTrue("$n", !overlaps(shownLayout(six, 6)[i], shownLayout(six, 6)[j]))
+            assertEquals("stabile $n", six.associate { it.key to (it.col to it.row) }, shownLayout(six, 6).associate { it.key to (it.col to it.row) })
+            assertEquals("sezioni $n", sections(l), sections(six))
+            assertEquals("widget $n", 5 to 3, six.first { it.key == "widget:1" }.let { it.w to it.h })
+            val spots = l.associate { it.key to Spot(it.col, it.row, it.homeCol, it.homeRow, it.w, it.h) }
+            assertEquals("ritorno $n", l.spots(), shownLayout(restoreSpots(six, spots, 4), 4).spots())
+            // una tile aggiunta nel frattempo non copre le altre
+            val more = shownLayout(restoreSpots(six + t("N", 5, 0), spots, 4), 4)
+            check(more, "aggiunta $n")
+            assertTrue(more.any { it.key == "N" })
+        }
+    }
+
+    @Test fun creare_e_sciogliere_un_gruppo() {
+        repeat(1500) { n ->
+            val rnd = Random(n)
+            val l = random(rnd)
+            val (a, b) = l.filter { !it.isHeader }.shuffled(rnd)
+            val m = mergeTiles(l, a.key, b.key, "group:g")
+            check(shownLayout(m, 4), "gruppo $n")
+            assertEquals(l.size - 1, m.size)
+            val g = m.first { it.key == "group:g" }
+            assertEquals("misura $n", b.w to b.h, g.w to g.h)
+            assertEquals("posto $n", shownLayout(withoutTile(l, a.key), 4).at(b.key), shownLayout(m, 4).at("group:g"))
+            val d = dissolveGroup(m, "group:g", b.key)
+            assertTrue(d.any { it.key == b.key } && d.none { it.key == "group:g" })
+            assertTrue(dissolveGroup(d + t("group:h", 0, 50), "group:h", b.key).none { it.key == "group:h" })
+        }
+    }
+
     @Test fun nuova_tile_dal_piu() {
         COLUMNS = 4
         val l = placeNew(listOf(t("A", 0, 0), t(ADD_KEY, 1, 0)), Tile("N", 1, 1))

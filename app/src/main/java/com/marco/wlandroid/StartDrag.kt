@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -34,7 +35,7 @@ import kotlin.math.roundToInt
 
 /** Tile in mano. [finger] è il dito nella parte visibile della Start, [grab] il punto in cui la tiene. */
 @Stable
-internal class Held(val tile: Tile, from: Rect, finger: Offset, scroll: Int) {
+internal class Held(val tile: Tile, from: Rect, finger: Offset, scroll: Int, val group: String? = null) {
     var finger by mutableStateOf(finger)
     val size = Size(from.width, from.height)
     private val grab = Offset(
@@ -46,11 +47,21 @@ internal class Held(val tile: Tile, from: Rect, finger: Offset, scroll: Int) {
     private val gap = Offset(from.left - (finger.x - grab.x), from.top - (finger.y + scroll - grab.y))
     val reach = Animatable(0f)
 
+    /** lasciata su un'altra tile: ci entra rimpicciolendo ([target] è il centro dell'altra) */
+    val sink = Animatable(0f)
+    var target = Offset.Zero
+
+    /** presa da un gruppo aperto: sulla Start non ha ancora un posto */
+    val isNew get() = tile.row < 0
+
     /** sagoma che mostra dove cadrà */
     val ghost = Animatable(from, Rect.VectorConverter)
 
     fun aim(scroll: Int) = Offset(finger.x - grab.x, finger.y + scroll - grab.y)
-    fun topLeft(scroll: Int) = aim(scroll) + gap * (1f - reach.value)
+    fun topLeft(scroll: Int): Offset {
+        val p = aim(scroll) + gap * (1f - reach.value)
+        return if (sink.value > 0f) lerp(p, target - Offset(size.width / 2f, size.height / 2f), sink.value) else p
+    }
 }
 
 /** Lati che si muovono trascinando un pallino. */
@@ -122,12 +133,24 @@ internal class StartCtl(val scroll: ScrollState, private val scope: CoroutineSco
     var spot by mutableStateOf<Pair<Int, Int>?>(null)
     var hint by mutableStateOf<Pair<Int, Int>?>(null)
 
+    /** tile su cui si trova quella in mano: lasciandola lì si crea (o si riempie) un gruppo */
+    var over by mutableStateOf<String?>(null)
+
+    /** tile che fa un piccolo rimbalzo, con un numero che cresce a ogni volta */
+    var popped by mutableStateOf<Pair<String, Int>?>(null)
+
+    /** tile appena nata da un trascinamento: compare subito, senza l'ingresso a porta */
+    var born: String? = null
+
     /** posizione e misura sullo schermo di ogni tile, animate */
     val places = HashMap<String, Animatable<Rect, AnimationVector4D>>()
 
     var moveMode = false
     var locked = false
     var viewport = Size.Zero
+
+    /** dove comincia la Start sullo schermo, tolte le barre di sistema */
+    var inset = Offset.Zero
     var grid = Grid(BASE_COLUMNS, 1f, 0f, 0f, 0f, 1f)
     var rects: Map<String, Rect> = emptyMap()
     var tiles: Map<String, Tile> = emptyMap()
@@ -136,7 +159,11 @@ internal class StartCtl(val scroll: ScrollState, private val scope: CoroutineSco
     var canDelete = false
     var onEdit: (Boolean) -> Unit = {}
     var onPlus: () -> Unit = {}
-    var onMove: (Tile) -> Unit = {}
+    var onMove: (Tile, String?) -> Unit = { _, _ -> }
+
+    /** app, tile su cui è stata lasciata, gruppo da cui arriva -> tile del gruppo */
+    var onMerge: (String, String, String?) -> String = { _, t, _ -> t }
+    var overNow: () -> String? = { null }
     var aim: () -> Pair<Int, Int>? = { null }
     var sized: () -> Tile? = { null }
 
@@ -146,7 +173,7 @@ internal class StartCtl(val scroll: ScrollState, private val scope: CoroutineSco
 
     fun tileAt(p: Offset): String? = rects.entries.lastOrNull { it.value.contains(p) }?.key
 
-    fun canMove(k: String) = !locked && !k.startsWith("gx|")
+    fun canMove(k: String) = !locked
 
     /** Centro di un pallino, senza uscire dallo schermo. */
     fun knob(r: Rect, x: Float, y: Float): Offset {
@@ -157,22 +184,37 @@ internal class StartCtl(val scroll: ScrollState, private val scope: CoroutineSco
         )
     }
 
-    private fun near(p: Offset, c: Offset, size: Float) = abs(p.x - c.x) <= size / 2 && abs(p.y - c.y) <= size / 2
+    /**
+     * True se [p] è nella zona del pallino ([x], [y]) di [r]. Verso l'interno la zona occupa al massimo un quarto della
+     * tile: anche su quelle piccole resta spazio al centro per prenderle e spostarle.
+     */
+    private fun near(p: Offset, r: Rect, x: Float, y: Float, size: Float): Boolean {
+        val c = knob(r, x, y)
+        val half = size / 2
+        fun inside(d: Float, at: Float, side: Float): Boolean {
+            val inner = minOf(half, side * 0.25f)
+            return when (at) {
+                0f -> d >= -half && d <= inner
+                1f -> d >= -inner && d <= half
+                else -> abs(d) <= minOf(half, side * 0.3f)
+            }
+        }
+        return inside(p.x - c.x, x, r.width) && inside(p.y - c.y, y, r.height)
+    }
 
     fun selectedRect(): Rect? = selected?.let { rects[it] }
 
     /** True se il dito è su uno dei pulsanti (info, elimina, opzioni): ci pensano loro. */
     fun onButton(p: Offset): Boolean {
         val r = selectedRect() ?: return false
-        return (canInfo && near(p, knob(r, 0f, 0f), button)) || (canDelete && near(p, knob(r, 1f, 0f), button)) ||
-            near(p, knob(r, 0f, 1f), button)
+        return (canInfo && near(p, r, 0f, 0f, button)) || (canDelete && near(p, r, 1f, 0f, button)) || near(p, r, 0f, 1f, button)
     }
 
     fun gripAt(p: Offset): Grip? {
         val r = selectedRect() ?: return null
         if (tiles[selected]?.isHeader != false) return null
         return Grip.entries.reversed().firstOrNull {
-            near(p, knob(r, it.x, it.y), if (it == Grip.CORNER) button * 1.1f else button * 0.9f)
+            near(p, r, it.x, it.y, if (it == Grip.CORNER) button * 1.1f else button * 0.9f)
         }
     }
 
@@ -197,30 +239,79 @@ internal class StartCtl(val scroll: ScrollState, private val scope: CoroutineSco
 
     // ---------- spostamento ----------
 
-    fun lift(k: String, finger: Offset) {
-        val t = tiles[k] ?: return
-        val r = rects[k] ?: return
+    /** Solleva la tile [k]; false se non si può (per esempio quella di prima sta ancora entrando in un gruppo). */
+    fun lift(k: String, finger: Offset): Boolean {
+        if (held != null) return false
+        if (k.startsWith("gx|")) return pullOut(k, finger)
+        val t = tiles[k] ?: return false
+        val r = rects[k] ?: return false
         // parte da dov'è adesso, anche se si stava ancora muovendo; la misura è già quella giusta
         val at = places[k]?.value ?: r
         dropped = null
         fading = null
-        val h = Held(t, Rect(at.topLeft, Size(r.width, r.height)), finger, scroll.value)
+        hold(Held(t, Rect(at.topLeft, Size(r.width, r.height)), finger, scroll.value))
+        return true
+    }
+
+    /** Un'app trascinata fuori da un gruppo aperto: torna a essere una tile (o porta via quella che c'è già). */
+    private fun pullOut(k: String, finger: Offset): Boolean {
+        val app = k.substringAfterLast('|')
+        val r = rects[k] ?: return false
+        val own = tiles[app]
+        val size = own?.let { rects[app] }?.let { Size(it.width, it.height) } ?: Size(r.width, r.height)
+        dropped = null
+        fading = null
+        if (own == null) born = app
+        selected = app
+        hold(Held(own ?: Tile(app, 1, 1), Rect(r.topLeft, size), finger, scroll.value, k.removePrefix("gx|").substringBeforeLast('|')))
+        onEdit(true)
+        return true
+    }
+
+    private fun hold(h: Held) {
         spot = null
         hint = null
+        over = null
         held = h
         scope.launch { h.reach.animateTo(1f, tween(Motion.REORDER, easing = Motion.Standard)) }
     }
 
+    /** Lasciata sopra un'altra: ci scivola dentro e nasce il gruppo. */
+    private fun merge(h: Held, target: String) {
+        h.target = rects[target]?.center ?: return
+        over = target
+        Haptics.confirm(view)
+        scope.launch {
+            h.sink.animateTo(1f, tween(Motion.REORDER + 30, easing = Motion.Standard))
+            val g = if (target == h.group) target else onMerge(h.tile.key, target, h.group)
+            if (g != target) born = g
+            popped = g to (popped?.second ?: 0) + 1
+            selected = g
+            hint = null
+            spot = null
+            over = null
+            held = null
+        }
+    }
+
     fun drop() {
         val h = held ?: return
+        val into = overNow()
+        if (into != null) {
+            merge(h, into)
+            return
+        }
         val to = aim() ?: (h.tile.col to h.tile.row)
         Haptics.confirm(view)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             places[h.tile.key]?.snapTo(Rect(h.topLeft(scroll.value), h.size))
             dropped = h.tile.key
-            if (to.first != h.tile.col || to.second != h.tile.row) onMove(h.tile.copy(col = to.first, row = to.second))
+            if (h.group != null || to.first != h.tile.col || to.second != h.tile.row) {
+                onMove(h.tile.copy(col = to.first, row = to.second), h.group)
+            }
             hint = null
             spot = null
+            over = null
             held = null
         }
     }
@@ -242,7 +333,7 @@ internal class StartCtl(val scroll: ScrollState, private val scope: CoroutineSco
         val frame = s.frame(scroll.value, grid)
         if (n != s.tile) {
             Haptics.confirm(view)
-            onMove(n)
+            onMove(n, null)
         }
         sizing = null
         val x = s.rect.left + (n.col - s.tile.col) * grid.step
@@ -259,7 +350,7 @@ internal class StartCtl(val scroll: ScrollState, private val scope: CoroutineSco
     fun cycle() {
         val t = selected?.let { tiles[it] } ?: return
         Haptics.tick(view)
-        onMove(nextSize(t, grid.cols))
+        onMove(nextSize(t, grid.cols), null)
     }
 
     // ---------- bordi ----------
@@ -329,11 +420,12 @@ internal suspend fun PointerInputScope.startGestures(ctl: StartCtl) = awaitEachG
         First.LOST -> Unit
         // pressione lunga
         null -> if (hit != null) {
-            val movable = ctl.canMove(hit)
+            val movable = ctl.canMove(hit) && ctl.held == null
             if (!editing && hit == ADD_KEY) {
                 ctl.onPlus()
             } else if (movable) {
-                if (ctl.moveMode || hit == ctl.selected) Haptics.press(ctl.view) else ctl.pick(hit)
+                // un'app di un gruppo aperto si prende solo per portarla fuori
+                if (ctl.moveMode || hit == ctl.selected || hit.startsWith("gx|")) Haptics.press(ctl.view) else ctl.pick(hit)
             }
             // senza alzare il dito: se si muove, la tile parte con lui
             carry(ctl, down.id, hit.takeIf { movable && (editing || it != ADD_KEY) }, last, slop)
@@ -344,18 +436,19 @@ internal suspend fun PointerInputScope.startGestures(ctl: StartCtl) = awaitEachG
 /** Segue il dito fino a quando si alza; oltre [slop] la tile [key] si solleva. */
 private suspend fun AwaitPointerEventScope.carry(ctl: StartCtl, id: PointerId, key: String?, from: Offset, slop: Float) {
     var lifted = false
+    var tried = false
     if (key != null && slop == 0f) {
-        ctl.lift(key, from)
-        lifted = true
+        tried = true
+        lifted = ctl.lift(key, from)
     }
     try {
         while (true) {
             val c = next(id) ?: break
             c.consume()
             if (!c.pressed) break
-            if (!lifted && key != null && (c.position - from).getDistance() > slop) {
-                ctl.lift(key, c.position)
-                lifted = true
+            if (!tried && key != null && (c.position - from).getDistance() > slop) {
+                tried = true
+                lifted = ctl.lift(key, c.position)
             }
             if (lifted) ctl.held?.finger = c.position
         }

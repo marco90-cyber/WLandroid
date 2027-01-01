@@ -40,7 +40,7 @@ if [ "$FOTO" = true ]; then
   D=/data/data/$P/shared_prefs; U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
   # essendo la Home, Android la riapre appena viene chiusa: si scrive e si chiude due volte
   semina() {
-    python3 .github/start_esempio.py $1 > wl.xml
+    python3 .github/start_esempio.py "$@" > wl.xml
     for i in 1 2; do
       adb shell am force-stop $P; adb push wl.xml $D/wl.xml >/dev/null
       adb shell "chown $U:$U $D/wl.xml; restorecon $D/wl.xml"
@@ -88,13 +88,38 @@ PY
   tocca Analog; sleep 2; foto configura; adb shell input keyevent KEYCODE_BACK; sleep 2
   tocca +; tocca Widget; tocca "At a Glance"; sleep 3; foto widget1
   dito DOWN 200 1950; sleep 1; for y in 1900 1800 1650; do dito MOVE 260 $y; done; sleep 1; foto widget2; dito UP 260 1650; sleep 1; foto widget3; vivo widget
+  # gruppi: Chrome sopra Maps, poi fuori di nuovo
+  semina; adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 6
+  dito DOWN 154 1053; sleep 1; for x in 250 350 410; do dito MOVE $x 1053; done; sleep 1; foto unisci
+  dito UP 410 1053; sleep 1; foto unito; vivo gruppo
+  adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input tap 410 1053; sleep 2; foto aperto
+  dito DOWN 410 1312; sleep 1; for y in 1250 1150 1060; do dito MOVE 200 $y; done; sleep 1; foto fuori
+  dito UP 200 1060; sleep 1; foto sciolto; vivo sciolto
+  adb shell input keyevent KEYCODE_BACK; sleep 1
+  # 6 colonne dalle impostazioni, e ritorno
+  colonne() {
+    adb shell input swipe 950 1700 100 1700 250; sleep 3; adb shell input tap 848 2243; sleep 2
+    tocca "Dimensioni e stile"; adb shell input swipe 500 1900 500 300 400; sleep 1
+    tocca "Mostra più riquadri"; foto "$1"; adb shell input keyevent KEYCODE_HOME; sleep 3
+  }
+  colonne opzioni6; foto sei; vivo colonne
+  adb shell input swipe 110 400 110 400 900; sleep 2; foto sei2; adb shell input keyevent KEYCODE_BACK; sleep 1
+  colonne opzioni4; foto quattro
   # vetro con uno sfondo
   convert -size 1317x2400 -seed 7 plasma:navy-orange wall.jpg
   for fx in 2 3; do
     adb push wall.jpg /data/data/$P/files/wallpaper.jpg >/dev/null
     adb shell "chown $U:$U /data/data/$P/files/wallpaper.jpg; restorecon /data/data/$P/files/wallpaper.jpg"
-    semina $fx
+    semina tileFx=$fx rounded=true
     adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 5; foto vetro$fx; foto lente$fx 520x520+540+920; vivo vetro
   done
+  # immagine solo dentro le tile, con le ultime foto scattate
+  adb shell pm grant $P android.permission.READ_MEDIA_IMAGES
+  adb shell mkdir -p /sdcard/DCIM/Camera
+  for i in 1 2 3; do convert -size 1200x1600 -seed $i plasma:tomato-steelblue f$i.jpg; adb push f$i.jpg /sdcard/DCIM/Camera/f$i.jpg >/dev/null; done
+  adb shell content call --method scan_volume --uri content://media --arg external_primary >/dev/null
+  semina wallTiles=true foto=1; adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 7; foto dentro
+  adb shell input swipe 154 1312 154 1312 900; sleep 1; foto dentro2; vivo dentro; adb shell input keyevent KEYCODE_BACK
+  semina wallTiles=true foto=1 columns=6; adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 6; foto dentro6
 fi
 echo "Prova riuscita"

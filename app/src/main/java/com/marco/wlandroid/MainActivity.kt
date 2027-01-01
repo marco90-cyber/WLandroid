@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
         widgets = WidgetController(this)
         val store = Store(this)
         TileUi.init(store)
+        COLUMNS = store.columns
         setContent {
             WLApp(store, widgets, homeTick, resumeTick)
             androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
@@ -178,6 +179,11 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
     var weatherDone by remember { mutableIntStateOf(0) }
     var hasLoc by remember { mutableStateOf(hasLocationPermission(ctx)) }
     var photoUris by remember { mutableStateOf(store.photos) }
+    var columns by remember { mutableIntStateOf(store.columns) }
+    var photoAuto by remember { mutableStateOf(store.photoAuto) }
+    var photoOk by remember { mutableStateOf(hasPhotoPermission(ctx)) }
+    // cresce quando cambiano le foto sul telefono
+    var photoTick by remember { mutableIntStateOf(0) }
     val pager = rememberPagerState { 2 }
     var beyondPages by remember { mutableIntStateOf(0) }
     // cresce ogni volta che si comincia ad aprire la lista app: fa ripartire l'ingresso a cascata
@@ -209,7 +215,15 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
             val list = uris.map { it.toString() }
             store.photos = list
             photoUris = list
+            store.photoAuto = false
+            photoAuto = false
         }
+    }
+    val photoPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        photoOk = hasPhotoPermission(ctx)
+        if (!photoOk) android.widget.Toast.makeText(
+            ctx, "Senza il permesso puoi scegliere tu le foto: Opzioni home, Tile dinamica", android.widget.Toast.LENGTH_LONG
+        ).show()
     }
 
     val wallPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -288,6 +302,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
     }
     LaunchedEffect(resumeTick) {
         hasLoc = hasLocationPermission(ctx)
+        photoOk = hasPhotoPermission(ctx)
         isHome = isDefaultHome(ctx)
     }
     LaunchedEffect(homeTick) {
@@ -358,8 +373,21 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
         }
     }
 
-    val photos by produceState(emptyList<ImageBitmap>(), photoUris) {
-        value = withContext(Dispatchers.IO) {
+    val hasPhotoTile = tiles.any { it.key == "live:photos" }
+    val watchPhotos = hasPhotoTile && photoAuto && photoOk
+    DisposableEffect(watchPhotos) {
+        val seen = object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { photoTick++ }
+        }
+        if (watchPhotos) ctx.contentResolver.registerContentObserver(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, seen
+        )
+        onDispose { ctx.contentResolver.unregisterContentObserver(seen) }
+    }
+    val photos by produceState(emptyList<ImageBitmap>(), photoUris, watchPhotos, hasPhotoTile, photoTick) {
+        if (!hasPhotoTile) return@produceState
+        if (photoTick > 0) delay(1500) // una foto nuova manda più avvisi di fila
+        value = if (watchPhotos) recentPhotos(ctx) else withContext(Dispatchers.IO) {
             photoUris.take(12).mapNotNull { loadThumb(ctx, Uri.parse(it)) }
         }
     }
@@ -546,7 +574,10 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
             addTile(Tile(key, 1, 1))
         }
         if (key == "live:weather" && !hasLoc) locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (key == "live:photos" && photoUris.isEmpty()) photoLauncher.launch(arrayOf("image/*"))
+        if (key == "live:photos") {
+            if (photoAuto && !photoOk) photoPermission.launch(PHOTO_PERMISSIONS)
+            else if (!photoAuto && photoUris.isEmpty()) photoLauncher.launch(arrayOf("image/*"))
+        }
         if (key == "live:calendar" && !calAllowed) calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
         if ((key == "live:notif" || key == "live:music") && !notifConnected) openNotifAccess()
     }
@@ -558,7 +589,11 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
             } else {
                 weatherTick++
             }
-            "live:photos" -> photoLauncher.launch(arrayOf("image/*"))
+            "live:photos" -> when {
+                !photoAuto -> photoLauncher.launch(arrayOf("image/*"))
+                !photoOk -> photoPermission.launch(PHOTO_PERMISSIONS)
+                else -> openGallery(ctx)
+            }
             "live:notif" -> if (!notifConnected) openNotifAccess() else expandNotifications(ctx)
             "live:clock" -> openAlarms(ctx)
             "live:calendar" -> if (calAllowed) openCalendar(ctx) else calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
@@ -570,10 +605,55 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
         }
     }
 
+    /** "Mostra più riquadri": ogni numero di colonne ricorda la sua disposizione; la prima volta le tile si riordinano. */
+    fun switchColumns(n: Int) {
+        if (n == columns) return
+        store.saveSpots(columns, tiles)
+        val spots = store.spots(n)
+        val next = if (spots.isEmpty()) reflow(tiles, columns, n, startTiles) else restoreSpots(tiles, spots, n, startTiles)
+        COLUMNS = n
+        columns = n
+        store.columns = n
+        editing = false
+        setTiles(next)
+    }
+
+    fun groupApps(k: String): List<String> =
+        data.extra(k)?.optJSONArray("apps")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+
+    fun onStart(l: List<Tile>) = l.filter { appMap.isEmpty() || isSpecialKey(it.key) || it.key in appMap }
+
+    /** Toglie [app] dal gruppo; con una sola app rimasta il gruppo torna una tile normale. */
+    fun takeOut(l: List<Tile>, group: String, app: String): List<Tile> {
+        val left = groupApps(group).filter { it != app }
+        if (left.size > 1) {
+            editExtra(group) { it.put("apps", JSONArray(left)) }
+            return l
+        }
+        data.cleanup(group)
+        return dissolveGroup(l, group, left.firstOrNull(), onStart(l))
+    }
+
+    /** [app] è stata lasciata sopra [target]: nasce un gruppo, o si riempie quello che c'è. Restituisce la sua tile. */
+    fun mergeInto(app: String, target: String, from: String?): String {
+        var group = target
+        if (target.startsWith("group:")) {
+            val now = groupApps(target)
+            if (app !in now) editExtra(target) { it.put("apps", JSONArray(now + app)) }
+        } else {
+            group = "group:${newUid()}"
+            store.putExtra(group, JSONObject().put("name", "Gruppo").put("apps", JSONArray(listOf(target, app))))
+        }
+        val l = mergeTiles(tiles, app, target, group, startTiles)
+        setTiles(if (from != null) takeOut(l, from, app) else l)
+        return group
+    }
+
     fun resetLayout() {
         tiles.forEach { t ->
             if (t.key.startsWith("widget:")) t.key.removePrefix("widget:").toIntOrNull()?.let { widgets.remove(it) }
         }
+        store.clearSpots()
         setTiles(defaultTiles(ctx, apps))
     }
 
@@ -588,8 +668,8 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
         // lo sfondo riempie tutto lo schermo, anche dietro le barre di sistema, e svanisce passando alla lista app
         var full by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
         val wr = wallCtl.bitmap?.takeIf { full.width > 0 && full.height > 0 }?.let { bm ->
-            remember(bm, full, fxs.wallParallax) {
-                WallRender(bm, full.width.toFloat(), full.height.toFloat(), fxs.wallParallax) {
+            remember(bm, full, fxs.wallParallax, fxs.wallTiles) {
+                WallRender(bm, full.width.toFloat(), full.height.toFloat(), fxs.wallParallax, fxs.wallTiles) {
                     pager.currentPage + pager.currentPageOffsetFraction
                 }
             }
@@ -600,7 +680,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                 .background(bg)
                 .onSizeChanged { full = it }
         ) {
-            if (wr != null) Box(
+            if (wr != null && !fxs.wallTiles) Box(
                 Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { c -> wr.origin = c.positionInRoot() }
@@ -656,6 +736,12 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                         weather = weather,
                         weatherStatus = weatherStatus,
                         photos = photos,
+                        photoHint = if (!photoAuto) "Tocca per scegliere le foto" else if (!photoOk) "Tocca per le ultime foto" else "Nessuna foto",
+                        columns = columns,
+                        wallDim = fxs.wallDim / 100f,
+                        wallBlur = with(androidx.compose.ui.platform.LocalDensity.current) { fxs.wallBlur.dp.roundToPx() },
+                        onPullOut = { l, group, app -> setTiles(takeOut(l, group, app)) },
+                        onMerge = { app, target, from -> mergeInto(app, target, from) },
                         widgets = widgets,
                         onEdit = { editing = it },
                         onTiles = { setTiles(it) },
@@ -688,7 +774,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                         },
                         onOptions = { optionsTarget = it.key },
                         onAddMenu = { showAddMenu = true },
-                        arrowTint = if (wr != null) (if (wallCtl.darkText) Color.Black else Color.White) else fg,
+                        arrowTint = if (wr != null && !fxs.wallTiles) (if (wallCtl.darkText) Color.Black else Color.White) else fg,
                         onAllApps = { scope.launch { pager.animateScrollToPage(1) } }
                     )
                   }
@@ -763,6 +849,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                 tiles = startTiles,
                 accent = accent,
                 wallpaper = wallCtl.bitmap,
+                tilesOnly = fxs.wallTiles,
                 locked = locked,
                 onClose = { showLayout = false },
                 onApps = {
@@ -813,6 +900,15 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                 onRounded = { rounded = it; store.rounded = it },
                 onRadius = { radius = it; store.radius = it },
                 isDefault = remember(resumeTick, showSettings) { isDefaultHome(ctx) },
+                columns = columns,
+                onColumns = { switchColumns(it) },
+                photoAuto = photoAuto,
+                onPhotoAuto = {
+                    photoAuto = it
+                    store.photoAuto = it
+                    if (it && !photoOk) photoPermission.launch(PHOTO_PERMISSIONS)
+                },
+                onPickPhotos = { photoLauncher.launch(arrayOf("image/*")) },
                 onAccent = { accent = it; store.accent = it.toArgb() },
                 onDark = { dark = it; store.dark = it },
                 onLocked = { locked = it; store.locked = it; editing = false },

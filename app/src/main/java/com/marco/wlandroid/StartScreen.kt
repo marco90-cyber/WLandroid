@@ -16,6 +16,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -79,6 +83,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -101,6 +107,7 @@ internal class TileEnv(val data: TileData, val widgets: WidgetController) {
     var event by mutableStateOf<CalEvent?>(null)
     var calendarAllowed by mutableStateOf(false)
     var photos by mutableStateOf<List<ImageBitmap>>(emptyList())
+    var photoHint by mutableStateOf("")
 
     /** cambia quando si modificano i dati extra di una tile (gruppi, icone, immagini) */
     var tick by mutableIntStateOf(0)
@@ -117,7 +124,13 @@ internal class TileEnv(val data: TileData, val widgets: WidgetController) {
 }
 
 /** Aspetto comune a tutte le tile. */
-private data class TileLook(val accent: Color, val fx: Int, val fxStrength: Float, val corner: Int, val locked: Boolean) {
+private data class TileLook(
+    val accent: Color, val fx: Int, val fxStrength: Float, val corner: Int, val locked: Boolean,
+    /** immagine dentro le tile: oscuramento e sfocatura in pixel */
+    val wallDim: Float, val wallBlur: Int,
+    /** caselle piccole (6 colonne): anche testi e simboli si riducono */
+    val compact: Boolean
+) {
     val shape: Shape get() = if (corner > 0) RoundedCornerShape(corner.dp) else RectangleShape
 }
 
@@ -145,6 +158,12 @@ fun StartScreen(
     weather: Weather?,
     weatherStatus: String?,
     photos: List<ImageBitmap>,
+    photoHint: String = "",
+    columns: Int = BASE_COLUMNS,
+    wallDim: Float = 0f,
+    wallBlur: Int = 0,
+    onPullOut: (List<Tile>, String, String) -> Unit = { l, _, _ -> onTiles(l) },
+    onMerge: (String, String, String?) -> String = { _, t, _ -> t },
     widgets: WidgetController,
     onEdit: (Boolean) -> Unit,
     onTiles: (List<Tile>) -> Unit,
@@ -174,8 +193,8 @@ fun StartScreen(
     env.event = event
     env.calendarAllowed = calendarAllowed
     env.photos = photos
+    env.photoHint = photoHint
     env.tick = tick
-    val look = TileLook(accent, fx, fxStrength, corner, locked)
 
     var expandedGroup by remember { mutableStateOf<String?>(null) }
     val firstHome = remember { homeTick }
@@ -219,17 +238,28 @@ fun StartScreen(
         val screenW = constraints.maxWidth.toFloat()
         val screenH = constraints.maxHeight.toFloat()
         // le tile hanno sempre la dimensione che avrebbero in verticale (lato corto dello schermo)
-        val grid = remember(screenW, density, fill) {
+        val grid = remember(screenW, density, fill, columns) {
             val dm = ctx.resources.displayMetrics
-            val pad = with(density) { 12.dp.toPx() }
-            val gap = with(density) { 6.dp.toPx() }
+            val dense = columns > BASE_COLUMNS
+            val pad = with(density) { (if (dense) 10.dp else 12.dp).toPx() }
+            val gap = with(density) { (if (dense) 4.dp else 6.dp).toPx() }
             val baseW = minOf(screenW, minOf(dm.widthPixels, dm.heightPixels).toFloat())
-            val cell = (baseW - 2 * pad - (BASE_COLUMNS - 1) * gap) / BASE_COLUMNS
-            val cols = if (!fill) BASE_COLUMNS else maxOf(BASE_COLUMNS, ((screenW - 2 * pad + gap) / (cell + gap)).toInt())
+            val cell = (baseW - 2 * pad - (columns - 1) * gap) / columns
+            val cols = if (!fill) columns else maxOf(columns, ((screenW - 2 * pad + gap) / (cell + gap)).toInt())
             val gridW = 2 * pad + cols * (cell + gap) - gap
             Grid(cols, cell, gap, pad, ((screenW - gridW) / 2f).coerceAtLeast(0f), with(density) { 26.dp.toPx() })
         }
         COLUMNS = grid.cols
+        val look = TileLook(
+            accent, fx, fxStrength, corner, locked, wallDim, wallBlur,
+            compact = grid.cell < with(density) { 78.dp.toPx() }
+        )
+        // immagine dentro le tile: scorre più piano delle tile, come su Windows Phone
+        val wall = LocalWall.current
+        val inset = Offset(
+            WindowInsets.navigationBars.getLeft(density, LayoutDirection.Ltr).toFloat(),
+            WindowInsets.statusBars.getTop(density).toFloat()
+        )
 
         // finché le app non sono caricate ogni tile tiene il suo posto, così niente salta all'avvio
         val visible = remember(tiles, apps.keys) { tiles.filter { apps.isEmpty() || isSpecialKey(it.key) || it.key in apps } }
@@ -261,13 +291,36 @@ fun StartScreen(
             }
         }
         fun withTile(t: Tile) = placeTile(base, t, grid.cols)
+        // portando fuori un'app, il gruppo si chiude e non si riapre da solo
+        LaunchedEffect(held) { if (held?.group != null) expandedGroup = null }
+        val homeless = held != null && rest.none { it.key == held.tile.key }
 
+        // come MLauncher: il gruppo si crea solo vicino al centro dell'altra tile, sul bordo la tile si mette tra le altre
+        val shownRects = remember { arrayOf<Map<String, Rect>>(emptyMap()) }
+        val over by remember(held, apps) {
+            derivedStateOf(structuralEqualityPolicy()) {
+                held?.takeIf { it.tile.key in apps }?.let { h ->
+                    val p = Offset(h.finger.x, h.finger.y + scroll.value)
+                    shownRects[0].entries.firstOrNull { (k, r) ->
+                        k != h.tile.key && (k in apps || k.startsWith("group:")) &&
+                            (p - r.center).getDistance() < 0.34f * minOf(r.width, r.height)
+                    }?.key
+                }
+            }
+        }
         // Come MLauncher: su un posto libero la sagoma arriva subito; su un posto occupato prima un accenno, e solo se
         // il dito resta lì le altre tile si spostano. Passando veloci sopra le tile, così, non si muove niente.
-        LaunchedEffect(held, aim) {
+        LaunchedEffect(held, aim, over) {
             val h = held ?: return@LaunchedEffect
             val a = aim ?: return@LaunchedEffect
             ctl.hint = null
+            if (h.sink.isRunning) return@LaunchedEffect
+            ctl.over = over
+            // vicino al centro di un'app o di un gruppo: anteprima del gruppo, le altre tile restano ferme
+            if (over != null) {
+                Haptics.tick(view)
+                return@LaunchedEffect
+            }
             val home = h.tile.col to h.tile.row
             val shownAt = ctl.spot ?: home
             if (a == shownAt) return@LaunchedEffect
@@ -295,7 +348,9 @@ fun StartScreen(
         val scene = remember(rest, base, held, spot, sizing, sized, expanded, apps, tick) {
             when {
                 held != null ->
-                    if (spot == null || (spot.first == held.tile.col && spot.second == held.tile.row)) rest
+                    // un'app appena tolta da un gruppo segue il dito anche prima di avere un posto
+                    if (spot == null && homeless) rest + held.tile.copy(col = 0, row = 0)
+                    else if (spot == null || (spot.first == held.tile.col && spot.second == held.tile.row)) rest
                     else withTile(held.tile.copy(col = spot.first, row = spot.second))
                 sizing != null -> sized?.takeIf { it != sizing.tile }?.let { withTile(it) } ?: rest
                 expanded != null -> withGroupOpen(rest, expanded, env.appsOf(expanded), grid.cols)
@@ -321,6 +376,7 @@ fun StartScreen(
                 t.key to (nudged[t.key]?.let { r.translate(0f, it * Motion.HINT * grid.step) } ?: r)
             }
         }
+        shownRects[0] = rects
         val selected = ctl.selected
         val selTile = remember(scene, selected) { scene.firstOrNull { it.key == selected } }
 
@@ -332,19 +388,25 @@ fun StartScreen(
             ctl.tiles = scene.associateBy { it.key }
             ctl.rects = rects
             ctl.button = with(density) { 44.dp.toPx() }
+            ctl.inset = inset
+            wall?.startScroll = { if (scroll.maxValue in 1 until Int.MAX_VALUE) scroll.value.toFloat() / scroll.maxValue else 0f }
+            ctl.overNow = { over }
+            ctl.onMerge = onMerge
             ctl.canInfo = selected != null && selected in apps
             ctl.canDelete = selected != ADD_KEY
             ctl.onEdit = onEdit
             ctl.onPlus = onPlusMenu
             ctl.aim = { aim }
             ctl.sized = { sized }
-            ctl.onMove = { t ->
-                onTiles(commitLayout(tiles, placeTile(liftTile(rest, t.key, grid.cols), t, grid.cols), t.key))
+            ctl.onMove = { t, group ->
+                val all = if (tiles.any { it.key == t.key }) tiles else tiles + t
+                val next = commitLayout(all, placeTile(liftTile(rest, t.key, grid.cols), t, grid.cols), t.key)
+                if (group != null) onPullOut(next, group, t.key) else onTiles(next)
             }
         }
 
         // la sagoma scivola di casella in casella
-        val ghostTo = held?.let { rects[it.tile.key] }
+        val ghostTo = held?.takeIf { spot != null || !homeless }?.let { rects[it.tile.key] }
         LaunchedEffect(held, ghostTo) { if (held != null && ghostTo != null) held.ghost.animateTo(ghostTo, Motion.slide) }
 
         // vicino ai bordi la Start scorre da sola
@@ -401,7 +463,7 @@ fun StartScreen(
                             drawRect(accent.copy(alpha = open), Offset(0f, top + h - line), Size(size.width, line))
                         }
                         // sagoma: dove cadrà la tile in mano
-                        ctl.held?.let { h ->
+                        ctl.held?.takeIf { ctl.over == null && (ctl.spot != null || !it.isNew) }?.let { h ->
                             val g = h.ghost.value
                             val c = h.tile.color?.let { Color(it) } ?: if (h.tile.isHeader) Color(0xFF2E2E2E) else accent
                             val r = CornerRadius(corner.dp.toPx())
@@ -495,6 +557,9 @@ private fun TileSlot(
     val flying by remember(t.key) { derivedStateOf { ctl.dropped == t.key } }
     val dimmed by remember(t.key) { derivedStateOf { ctl.selected.let { it != null && it != t.key } } }
     val editing by remember { derivedStateOf { ctl.selected != null } }
+    val merging by remember(t.key) { derivedStateOf { ctl.over == t.key } }
+    val entering by remember(t.key) { derivedStateOf { ctl.held?.tile?.key == t.key && ctl.over != null } }
+    val pops by remember(t.key) { derivedStateOf { ctl.popped?.takeIf { it.first == t.key }?.second ?: 0 } }
 
     val place = remember { Animatable(r, Rect.VectorConverter) }
     DisposableEffect(place) {
@@ -519,17 +584,30 @@ private fun TileSlot(
 
     val lift = animateFloatAsState(if (held) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 520f), label = "lift")
     val back = animateFloatAsState(
-        if (dimmed) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "back"
+        if (dimmed && !merging) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "back"
     )
+    // anteprima del gruppo: chi riceve si stringe con un bordo bianco, chi entra rimpicciolisce
+    val take = animateFloatAsState(if (merging) 1f else 0f, tween(Motion.REORDER, easing = Motion.Standard), label = "take")
+    val into = animateFloatAsState(if (entering) 1f else 0f, tween(Motion.REORDER, easing = Motion.Standard), label = "into")
+    val bump = remember { Animatable(1f) }
+    LaunchedEffect(pops) {
+        if (pops > 0) {
+            bump.snapTo(0.86f)
+            bump.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 420f))
+        }
+    }
     var pressed by remember { mutableStateOf(false) }
     var pressAt by remember { mutableStateOf(Offset.Zero) }
     val press = animateFloatAsState(
         if (pressed && !editing && !moveMode) 1f else 0f,
         spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium), label = "press"
     )
-    val enter = remember { Animatable(0f) }
+    val born = remember { ctl.born == t.key }
+    val firstTick = remember { enterTick }
+    val enter = remember { Animatable(if (born) 1f else 0f) }
     val order = remember { index }
     LaunchedEffect(enterTick) {
+        if (born && enterTick == firstTick) return@LaunchedEffect
         enter.snapTo(0f)
         delay(if (isGx) ((t.col + t.row) * 30L).coerceAtMost(240L) else (order * 28L).coerceAtMost(420L))
         enter.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
@@ -542,7 +620,13 @@ private fun TileSlot(
         expanded -> Color.Transparent
         else -> look.accent
     }
-    val fxOn = look.fx != Fx.NONE && !t.isHeader && t.key != ADD_KEY && !expanded
+    val plain = !t.isHeader && t.key != ADD_KEY && !expanded
+    // immagine dentro le tile (quelle con un colore scelto lo tengono); il vetro se la disegna da sé
+    val picture = LocalWall.current?.takeIf {
+        it.tilesOnly && plain && t.color == null && look.fx != Fx.FROSTED && look.fx != Fx.LIQUID
+    }
+    val soft = remember(picture, look.wallBlur) { if (picture != null && look.wallBlur > 0) picture.blurred(look.wallBlur) else null }
+    val fxOn = look.fx != Fx.NONE && plain && (picture == null || look.fx == Fx.TRANSPARENT || look.fx == Fx.OUTLINE)
 
     Box(
         Modifier
@@ -561,7 +645,9 @@ private fun TileSlot(
                 val pk = press.value
                 val e = enter.value
                 val lv = (leave.value * 1.5f - order * 0.025f).coerceIn(0f, 1f)
-                var sc = (1f + 0.05f * up) * (1f - 0.06f * back.value) * (1f - 0.06f * pk)
+                val sink = if (held) ctl.held?.sink?.value ?: 0f else 0f
+                var sc = (1f + 0.05f * up) * (1f - 0.06f * back.value) * (1f - 0.06f * pk) *
+                    (1f - 0.12f * take.value) * (1f - 0.3f * into.value) * (1f - 0.7f * sink) * bump.value
                 cameraDistance = 14f * this.density
                 if (pk != 0f && this.size.width > 0f) {
                     rotationY = ((pressAt.x - this.size.width / 2f) / (this.size.width / 2f)).coerceIn(-1f, 1f) * 9f * pk
@@ -577,16 +663,28 @@ private fun TileSlot(
                 }
                 scaleX = sc
                 scaleY = sc
-                alpha = e.coerceIn(0f, 1f) * (1f - 0.9f * lv)
+                alpha = e.coerceIn(0f, 1f) * (1f - 0.9f * lv) * (1f - sink * sink)
                 shadowElevation = 14.dp.toPx() * up.coerceIn(0f, 1f)
                 this.shape = shape
                 clip = true
             }
-            .then(if (fxOn) Modifier else Modifier.background(bg))
+            .then(
+                if (picture != null) Modifier.drawBehind {
+                    val p = (if (held) ctl.held?.topLeft(ctl.scroll.value) else null) ?: place.value.topLeft
+                    wallPiece(picture, Offset(ctl.inset.x + p.x, ctl.inset.y + p.y - ctl.scroll.value), soft, 0.16f + look.wallDim)
+                } else if (fxOn) Modifier else Modifier.background(bg)
+            )
             .drawWithContent {
                 drawContent()
                 val k = back.value
                 if (k > 0f) drawRect(Color.Black.copy(alpha = (0.55f * k).coerceIn(0f, 1f)))
+                if (take.value > 0f) {
+                    val w = 4.dp.toPx()
+                    drawRoundRect(
+                        Color.White.copy(alpha = take.value), Offset(w / 2, w / 2), Size(this.size.width - w, this.size.height - w),
+                        CornerRadius(look.corner.dp.toPx()), style = Stroke(w)
+                    )
+                }
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -602,7 +700,7 @@ private fun TileSlot(
                 }
             }
             .semantics {
-                if (ctl.canMove(t.key)) onLongClick("Modifica") { if (t.key == ADD_KEY) ctl.onPlus() else ctl.pick(t.key); true }
+                if (ctl.canMove(t.key) && !isGx) onLongClick("Modifica") { if (t.key == ADD_KEY) ctl.onPlus() else ctl.pick(t.key); true }
             }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -611,7 +709,16 @@ private fun TileSlot(
             ) { onTap(t.key) }
     ) {
         if (fxOn) TileFxLayer(look.fx, look.fxStrength, bg, shape, look.corner.dp)
-        TileContent(t, r.width.roundToInt(), r.height.roundToInt(), env, look, expanded)
+        // con le caselle piccole il contenuto si riduce in proporzione; divisori, "+" e widget restano come sono
+        val k = when {
+            !look.compact || t.isHeader || t.key == ADD_KEY || t.key.startsWith("widget:") -> 1f
+            t.key.startsWith("live:") && t.h == 1 -> 0.75f
+            else -> 0.85f
+        }
+        val d = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides if (k == 1f) d else Density(d.density * k, d.fontScale)) {
+            TileContent(t, r.width.roundToInt(), r.height.roundToInt(), env, look, expanded)
+        }
     }
 }
 
@@ -651,7 +758,7 @@ private fun TileContent(t: Tile, widthPx: Int, heightPx: Int, env: TileEnv, look
         k == "live:weather" -> WeatherTile(env.weather, env.weatherStatus, t.size)
         k == "live:calendar" -> CalendarTile(env.event, env.calendarAllowed, t.size)
         k == "live:music" -> MusicTile(env.notifConnected, t.size)
-        k == "live:photos" -> PhotoTile(env.photos, t.size)
+        k == "live:photos" -> PhotoTile(env.photos, t.size, env.photoHint)
         k == "live:notif" -> NotifSummaryTile(env.notifConnected, env.notifs, env.byPkg, t.size)
         k.startsWith("widget:") -> k.removePrefix("widget:").toIntOrNull()?.let { id ->
             val d = LocalDensity.current.density
@@ -679,11 +786,13 @@ private fun Knobs(
     val pop = remember { Animatable(0f) }
     LaunchedEffect(Unit) { pop.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 600f)) }
     val sizing = ctl.sizing?.grip
+    // sulle caselle piccole anche i pallini sono un po' più piccoli
+    val small = if (ctl.grid.cell < with(LocalDensity.current) { 78.dp.toPx() }) 0.8f else 1f
     // seguono la tile mentre si muove o cambia misura; quello in uso sta sulla cornice, sotto il dito
     fun Modifier.at(x: Float, y: Float) = zIndex(5f).offset {
         val c = ctl.knob(ctl.sizing?.frame(ctl.scroll.value, ctl.grid) ?: ctl.places[tile.key]?.value ?: fallback, x, y)
         IntOffset((c.x - 22.dp.toPx()).roundToInt(), (c.y - 22.dp.toPx()).roundToInt())
-    }.graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+    }.graphicsLayer { scaleX = pop.value * small; scaleY = pop.value * small }
 
     @Composable
     fun round(icon: ImageVector, name: String, tint: Color, x: Float, y: Float, onClick: (() -> Unit)?) {

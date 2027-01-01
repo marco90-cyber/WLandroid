@@ -365,9 +365,9 @@ private fun WeatherBack(w: Weather) {
 // ---------- Foto ----------
 
 @Composable
-fun PhotoTile(photos: List<ImageBitmap>, size: TileSize) {
+fun PhotoTile(photos: List<ImageBitmap>, size: TileSize, hint: String) {
     if (photos.isEmpty()) {
-        TileGlyph(Icons.Filled.Photo, "Tocca per scegliere le foto", size)
+        TileGlyph(Icons.Filled.Photo, hint, size)
     } else {
         var index by remember { mutableIntStateOf(0) }
         LaunchedEffect(photos.size) {

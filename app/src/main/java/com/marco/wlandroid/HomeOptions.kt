@@ -210,6 +210,11 @@ fun HomeOptionsScreen(
     onRounded: (Boolean) -> Unit,
     onRadius: (Int) -> Unit,
     isDefault: Boolean,
+    columns: Int,
+    onColumns: (Int) -> Unit,
+    photoAuto: Boolean,
+    onPhotoAuto: (Boolean) -> Unit,
+    onPickPhotos: () -> Unit,
     onAccent: (Color) -> Unit,
     onDark: (Boolean) -> Unit,
     onLocked: (Boolean) -> Unit,
@@ -358,6 +363,12 @@ fun HomeOptionsScreen(
                         "Serve alle tile Notifiche e Musica e ai numeri sulle app",
                         onNotifAccess
                     )
+                    Spacer(Modifier.height(8.dp))
+                    OptLabel("Tile Foto")
+                    OptRow(Icons.Outlined.AutoAwesome, "Ultime foto scattate", "La tile si aggiorna da sola quando scatti", { onPhotoAuto(!photoAuto) }) {
+                        WSwitch(checked = photoAuto, onCheckedChange = onPhotoAuto)
+                    }
+                    OptRow(Icons.Outlined.Wallpaper, "Scegli tu le foto", "Mostra sempre e solo quelle", onPickPhotos)
                 }
                 "wall" -> {
                     androidx.compose.runtime.LaunchedEffect(wall.error) {
@@ -383,6 +394,20 @@ fun HomeOptionsScreen(
                     OptRow(Icons.Outlined.Wallpaper, if (wall.busy) "Preparo lo sfondo\u2026" else "Dalla galleria", "Una tua foto: poi la ritagli e la regoli", onPickWall)
                     OptRow(Icons.Outlined.Palette, "Importa lo sfondo di Android", "Copia quello che hai adesso, se il sistema lo permette", { wall.importSystem() })
                     if (bm != null) OptRow(Icons.Outlined.Delete, "Rimuovi sfondo", null, { wall.remove() })
+                    Spacer(Modifier.height(8.dp))
+                    OptLabel("Dove si vede")
+                    listOf(
+                        Triple(false, "Dietro le tile", "Riempie tutto lo schermo"),
+                        Triple(true, "Solo dentro le tile", "Nero intorno, come su Windows Phone 8.1")
+                    ).forEach { (v, l, sub) ->
+                        OptRow(if (v) Icons.Outlined.GridView else Icons.Outlined.Wallpaper, l, sub, { fx.updateWallTiles(v) }) {
+                            RadioButton(selected = fx.wallTiles == v, onClick = { fx.updateWallTiles(v) })
+                        }
+                    }
+                    if (bm == null && fx.wallTiles) Text(
+                        "Scegli prima un'immagine qui sopra, oppure uno degli sfondi inclusi.",
+                        color = OptSoft, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                    )
                     Spacer(Modifier.height(8.dp))
                     OptLabel("Sfondi inclusi")
                     Row(
@@ -526,11 +551,14 @@ fun HomeOptionsScreen(
                         }
                         }
                         Spacer(Modifier.height(16.dp))
-                        Text("Colore", color = OptText, fontSize = 20.sp, modifier = Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Colore", color = OptText, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                            Text(WP_COLORS.firstOrNull { it.second == accent }?.first.orEmpty(), color = OptSoft, fontSize = 15.sp)
+                        }
                         Spacer(Modifier.height(8.dp))
-                        AccentPalette.chunked(6).forEach { row ->
+                        WP_COLORS.chunked(5).forEach { row ->
                             Row(Modifier.padding(vertical = 4.dp)) {
-                                row.forEach { c ->
+                                row.forEach { (name, c) ->
                                     Box(
                                         Modifier
                                             .padding(end = 8.dp)
@@ -538,7 +566,7 @@ fun HomeOptionsScreen(
                                             .clip(RoundedCornerShape(cornerDp.coerceAtMost(14).dp))
                                             .background(c)
                                             .then(if (c == accent) Modifier.border(3.dp, OptText) else Modifier)
-                                            .clickable { onAccent(c) }
+                                            .clickable(onClickLabel = name) { onAccent(c) }
                                     )
                                 }
                             }
@@ -546,10 +574,16 @@ fun HomeOptionsScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     OptLabel("Stile Windows Phone")
+                    OptRow(
+                        Icons.Outlined.GridView, "Mostra più riquadri", "6 colonne invece di 4, con tile più piccole",
+                        { onColumns(if (columns == 6) BASE_COLUMNS else 6) }
+                    ) {
+                        WSwitch(checked = columns == 6, onCheckedChange = { onColumns(if (it) 6 else BASE_COLUMNS) })
+                    }
                     OptRow(Icons.Outlined.Apps, "Icone bianche sulle tile", "Le app senza un simbolo adatto restano a colori", { TileUi.updateMono(!TileUi.mono) }) {
                         WSwitch(checked = TileUi.mono, onCheckedChange = { TileUi.updateMono(it) })
                     }
-                    OptRow(Icons.Outlined.GridView, "Nomi sulle tile piccole", null, { TileUi.updateSmallNames(!TileUi.smallNames) }) {
+                    OptRow(Icons.Outlined.Tune, "Nomi sulle tile piccole", null, { TileUi.updateSmallNames(!TileUi.smallNames) }) {
                         WSwitch(checked = TileUi.smallNames, onCheckedChange = { TileUi.updateSmallNames(it) })
                     }
                     Spacer(Modifier.height(12.dp))

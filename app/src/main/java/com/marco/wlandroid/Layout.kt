@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.animation.core.Animatable
@@ -133,6 +136,7 @@ fun LayoutOverview(
     tiles: List<Tile>,
     accent: Color,
     wallpaper: ImageBitmap?,
+    tilesOnly: Boolean,
     locked: Boolean,
     onClose: () -> Unit,
     onApps: () -> Unit,
@@ -200,7 +204,7 @@ fun LayoutOverview(
                         .border(2.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(22.dp))
                         .clickable { onClose() }
                 ) {
-                    if (wallpaper != null) {
+                    if (wallpaper != null && !tilesOnly) {
                         Image(wallpaper, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                     val shown = remember(tiles) { shownLayout(tiles) }
@@ -236,6 +240,20 @@ fun LayoutOverview(
                                         Color(0xFFF0A30A), Offset(x + st / 2, y + st / 2), Size(w - st, hh - st), rad,
                                         style = Stroke(st)
                                     )
+                                    continue
+                                }
+                                if (wallpaper != null && tilesOnly && t.color == null && !t.isHeader) {
+                                    // l'immagine si vede solo dentro le tile
+                                    val k = maxOf(size.width / wallpaper.width, size.height / wallpaper.height)
+                                    val iw = wallpaper.width * k
+                                    val ih = wallpaper.height * k
+                                    clipRect(x, y, x + w, y + hh) {
+                                        drawImage(
+                                            wallpaper,
+                                            dstOffset = IntOffset(((size.width - iw) / 2f).toInt(), ((size.height - ih) / 2f).toInt()),
+                                            dstSize = IntSize(iw.toInt(), ih.toInt())
+                                        )
+                                    }
                                     continue
                                 }
                                 val c = t.color?.let { Color(it) } ?: if (t.isHeader) Color(0xFF2E2E2E) else accent

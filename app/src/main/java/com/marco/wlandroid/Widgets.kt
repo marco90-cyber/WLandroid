@@ -145,7 +145,7 @@ class WidgetController(private val activity: Activity) {
 fun sizeForProvider(info: AppWidgetProviderInfo, density: Float): Pair<Int, Int> {
     val wDp = info.minWidth / density
     val hDp = info.minHeight / density
-    val cw = ((wDp + 30) / 70).toInt().coerceIn(1, 4)
+    val cw = ((wDp + 30) / 70).toInt().coerceIn(1, maxOf(4, COLUMNS))
     val ch = ((hDp + 30) / 70).toInt().coerceIn(1, 8)
     return cw to ch
 }

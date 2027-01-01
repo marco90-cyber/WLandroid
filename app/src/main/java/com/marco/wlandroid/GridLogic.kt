@@ -73,11 +73,11 @@ private fun isFree(others: List<Tile>, col: Int, row: Int, w: Int, h: Int): Bool
     others.none { it.col < col + w && col < it.col + it.w && it.row < row + h && row < it.row + it.h }
 
 /** Primo spazio libero (colonna, riga), cercando per righe a partire da (fromCol, fromRow). */
-fun findFree(others: List<Tile>, w: Int, h: Int, fromRow: Int, fromCol: Int): Pair<Int, Int> {
+fun findFree(others: List<Tile>, w: Int, h: Int, fromRow: Int, fromCol: Int, cols: Int = COLUMNS): Pair<Int, Int> {
     var r = fromRow
     var c = fromCol
     while (true) {
-        if (c + w > COLUMNS) {
+        if (c + w > cols && c > 0) {
             r++
             c = 0
             continue
@@ -263,6 +263,71 @@ fun placeNew(tiles: List<Tile>, t: Tile, visible: List<Tile> = tiles): List<Tile
     val (pc, pr) = findFree(base + placed, 1, 1, r, c + t.w)
     val others = commitLayout(tiles.filter { it.key != ADD_KEY && it.key != placed.key }, base)
     return listOf(placed) + others + put(plus ?: Tile(ADD_KEY, 1, 1), pc, pr)
+}
+
+// ---------- Gruppi ----------
+
+/** L'app [app] entra nella tile [target]: sparisce dalla Start e [target] diventa (o resta) il gruppo [group]. */
+fun mergeTiles(tiles: List<Tile>, app: String, target: String, group: String, visible: List<Tile> = tiles): List<Tile> =
+    withoutTile(tiles, app, visible).map { if (it.key == target && target != group) it.copy(key = group, label = null) else it }
+
+/** Un gruppo rimasto con una sola app torna a essere la tile di quell'app; se è già sulla Start, il gruppo sparisce. */
+fun dissolveGroup(tiles: List<Tile>, group: String, last: String?, visible: List<Tile> = tiles): List<Tile> =
+    if (last != null && tiles.none { it.key == last }) tiles.map { if (it.key == group) it.copy(key = last, label = null) else it }
+    else withoutTile(tiles, group, visible)
+
+// ---------- Numero di colonne ----------
+
+/** Posto (e, per i widget, misura) di una tile con un certo numero di colonne. */
+data class Spot(val col: Int, val row: Int, val homeCol: Int, val homeRow: Int, val w: Int, val h: Int)
+
+private val Tile.isWidget get() = key.startsWith("widget:")
+
+/**
+ * Ridispone la Start passando da [from] a [cols] colonne, riempiendo la larghezza sezione per sezione nello stesso
+ * ordine. I widget occupano più caselle se queste diventano più piccole, così sullo schermo restano grandi uguali.
+ */
+fun reflow(tiles: List<Tile>, from: Int, cols: Int, visible: List<Tile> = tiles): List<Tile> {
+    val out = ArrayList<Tile>()
+    var start = 0
+    for (t in shownLayout(visible, from).sortedWith(byPlace)) {
+        if (t.isHeader) {
+            val row = out.maxOfOrNull { it.row + it.h } ?: 0
+            out.add(t.copy(col = 0, row = row, w = cols, homeCol = -1, homeRow = -1))
+            start = row + 1
+        } else {
+            fun scale(n: Int) = if (t.isWidget) maxOf(1, (n * cols + from - 1) / from) else n
+            val w = minOf(scale(t.w), cols)
+            val h = scale(t.h)
+            val (c, r) = findFree(out, w, h, start, 0, cols)
+            out.add(t.copy(col = c, row = r, w = w, h = h, homeCol = -1, homeRow = -1))
+        }
+    }
+    return keepSizes(tiles, out)
+}
+
+/** Come [commitLayout], ma i widget tengono la misura nuova. */
+private fun keepSizes(saved: List<Tile>, shown: List<Tile>): List<Tile> {
+    val by = shown.associateBy { it.key }
+    return commitLayout(saved, shown).map { if (it.isWidget) by[it.key] ?: it else it }
+}
+
+/** Rimette le tile dove stavano l'ultima volta con [cols] colonne; quelle arrivate dopo vanno in fondo. */
+fun restoreSpots(tiles: List<Tile>, spots: Map<String, Spot>, cols: Int, visible: List<Tile> = tiles): List<Tile> {
+    val (known, fresh) = visible.partition { it.key in spots }
+    val back = known.map { t ->
+        val s = spots.getValue(t.key)
+        val moved = t.copy(col = s.col, row = s.row, homeCol = s.homeCol, homeRow = s.homeRow)
+        if (t.isWidget) moved.copy(w = s.w, h = s.h) else moved
+    }
+    val out = shownLayout(back, cols).toMutableList()
+    val bottom = out.maxOfOrNull { it.row + it.h } ?: 0
+    for (t in fresh) {
+        val w = if (t.isHeader) cols else minOf(t.w, cols)
+        val (c, r) = findFree(out, w, t.h, bottom, 0, cols)
+        out.add(t.copy(col = c, row = r, w = w, homeCol = -1, homeRow = -1))
+    }
+    return keepSizes(tiles, out)
 }
 
 /** Misura successiva toccando il pallino di ridimensionamento: piccola, media, larga, come su Windows Phone. */
