@@ -38,9 +38,18 @@ if [ "$FOTO" = true ]; then
   adb shell "content insert --uri $C/calendars?$S --bind account_name:s:prova --bind account_type:s:LOCAL --bind name:s:prova --bind calendar_displayName:s:prova --bind calendar_access_level:i:700 --bind ownerAccount:s:prova --bind visible:i:1 --bind sync_events:i:1"
   CID=$(adb shell "content query --uri $C/calendars --projection _id" | tail -1 | sed 's/.*_id=//' | tr -d '\r'); N=$(( $(date +%s) + 7200 ))
   adb shell "content insert --uri $C/events --bind calendar_id:i:$CID --bind title:s:Cena_con_amici --bind dtstart:l:${N}000 --bind dtend:l:$((N+3600))000 --bind eventTimezone:s:Europe/Rome"
-  adb shell am force-stop $P; python3 .github/start_esempio.py > wl.xml
   D=/data/data/$P/shared_prefs; U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
-  adb push wl.xml $D/wl.xml; adb shell "chown $U:$U $D/wl.xml; restorecon $D/wl.xml"
+  # essendo la Home, Android la riapre appena viene chiusa: si scrive e si chiude due volte
+  semina() {
+    python3 .github/start_esempio.py $1 > wl.xml
+    for i in 1 2; do
+      adb shell am force-stop $P; adb push wl.xml $D/wl.xml >/dev/null
+      adb shell "chown $U:$U $D/wl.xml; restorecon $D/wl.xml"
+    done
+    adb shell am force-stop $P
+    adb shell grep -q group:prova $D/wl.xml || echo "ATTENZIONE: Start di esempio sovrascritta"
+  }
+  semina
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
   sleep 6; foto tile1; sleep 4; foto tile2; vivo tile
   adb shell input tap 810 790; sleep 2; foto gruppo; adb shell input keyevent KEYCODE_BACK; sleep 2
@@ -73,21 +82,20 @@ PY
     echo "tocca $1: $(cat punto)"; [ -s punto ] && adb shell input tap $(cat punto); sleep 2
   }
   adb shell appwidget grantbind --package $P --user 0
-  adb shell am force-stop $P; python3 .github/start_esempio.py > wl.xml
-  adb push wl.xml $D/wl.xml; adb shell "chown $U:$U $D/wl.xml; restorecon $D/wl.xml"
+  semina
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 5
   tocca +; tocca Widget; foto sceltawidget
   for w in "Analog clock" Analog Digital "Digital clock" Chrome "Chrome search" Search; do
     tocca "$w"; [ -s punto ] && break
   done
-  sleep 2; foto widget1
+  sleep 2; foto widget1; adb logcat -d | grep -iE 'appwidget|wlandroid' | tail -15
   dito DOWN 200 1950; sleep 1; for y in 1900 1800 1650; do dito MOVE 260 $y; done; sleep 1; foto widget2; dito UP 260 1650; sleep 1; foto widget3; vivo widget
   # vetro con uno sfondo
   convert -size 1317x2400 -seed 7 plasma:navy-orange wall.jpg
   for fx in 2 3; do
-    adb shell am force-stop $P; python3 .github/start_esempio.py $fx > wl.xml
-    adb push wall.jpg /data/data/$P/files/wallpaper.jpg; adb push wl.xml $D/wl.xml
-    adb shell "chown $U:$U $D/wl.xml /data/data/$P/files/wallpaper.jpg; restorecon $D/wl.xml /data/data/$P/files/wallpaper.jpg"
+    adb push wall.jpg /data/data/$P/files/wallpaper.jpg >/dev/null
+    adb shell "chown $U:$U /data/data/$P/files/wallpaper.jpg; restorecon /data/data/$P/files/wallpaper.jpg"
+    semina $fx
     adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 5; foto vetro$fx; foto lente$fx 520x520+540+920; vivo vetro
   done
 fi

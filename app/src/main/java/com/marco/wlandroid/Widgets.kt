@@ -51,7 +51,11 @@ class WidgetController(private val activity: Activity) {
 
         fun configureOrFinish() {
             val info = awm.getAppWidgetInfo(id)
-            if (info?.configure != null) {
+            // configurazione facoltativa: il widget si aggiunge subito, come negli altri launcher
+            val features = info?.widgetFeatures ?: 0
+            val optional = features and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0 &&
+                features and AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE != 0
+            if (info?.configure != null && !optional) {
                 callback = { ok ->
                     if (ok) {
                         done(id)
