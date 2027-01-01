@@ -3,6 +3,9 @@ package com.marco.wlandroid
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -34,7 +37,7 @@ fun monoIcon(d: Drawable): ImageBitmap? = try {
             val layer = own.mutate()
             layer.setTint(Color.WHITE)
             drawLayer(layer, Canvas(b))
-            b.asImageBitmap()
+            evenSize(b).asImageBitmap()
         }
         a?.foreground != null && a.background != null -> {
             val b = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
@@ -48,7 +51,7 @@ fun monoIcon(d: Drawable): ImageBitmap? = try {
             b.getPixels(full, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
             if (glyphMask(full, back)) {
                 b.setPixels(full, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
-                b.asImageBitmap()
+                evenSize(b).asImageBitmap()
             } else {
                 null
             }
@@ -57,6 +60,37 @@ fun monoIcon(d: Drawable): ImageBitmap? = try {
     }
 } catch (e: Exception) {
     null
+}
+
+/** Ritaglia il vuoto attorno al simbolo e lo ingrandisce: così sulle tile i simboli hanno tutti lo stesso peso. */
+private fun evenSize(b: Bitmap): Bitmap {
+    val px = IntArray(ICON_PX * ICON_PX)
+    b.getPixels(px, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX)
+    var l = ICON_PX
+    var t = ICON_PX
+    var r = -1
+    var d = -1
+    for (i in px.indices) {
+        if (px[i] ushr 24 > 40) {
+            val x = i % ICON_PX
+            val y = i / ICON_PX
+            if (x < l) l = x
+            if (x > r) r = x
+            if (y < t) t = y
+            if (y > d) d = y
+        }
+    }
+    if (r < l || d < t) return b
+    val w = r - l + 1
+    val h = d - t + 1
+    val scale = (ICON_PX * 0.84f / maxOf(w, h)).coerceAtMost(2f)
+    val dw = w * scale
+    val dh = h * scale
+    val x = (ICON_PX - dw) / 2f
+    val y = (ICON_PX - dh) / 2f
+    val out = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+    Canvas(out).drawBitmap(b, Rect(l, t, r + 1, d + 1), RectF(x, y, x + dw, y + dh), Paint(Paint.FILTER_BITMAP_FLAG))
+    return out
 }
 
 /**

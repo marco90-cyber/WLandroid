@@ -8,6 +8,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 /** Selawik: il font aperto di Microsoft con le stesse proporzioni del Segoe di Windows Phone. */
 val Selawik = FontFamily(
@@ -17,7 +18,7 @@ val Selawik = FontFamily(
     Font(R.font.selawik_semibold, FontWeight.SemiBold)
 )
 
-private fun TextStyle.wp() = copy(fontFamily = Selawik)
+private fun TextStyle.wp() = copy(fontFamily = Selawik, letterSpacing = 0.sp)
 
 /** Tipografia di Material con il font di Windows Phone (Start, lista app e finestre). */
 val WpTypography: Typography = Typography().let { t ->

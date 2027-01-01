@@ -29,4 +29,21 @@ adb shell input swipe 950 1200 100 1200 250; sleep 4; vivo lista; foto lista
 adb shell am start -W -a android.settings.SETTINGS >/dev/null; sleep 3
 adb shell input keyevent KEYCODE_HOME; sleep 4; vivo home; foto ritorno
 adb shell dumpsys gfxinfo $P | grep -E "Total frames|Janky|percentile" | head -8
+if [ "$FOTO" = true ]; then
+  # Start di esempio con tutte le tile dinamiche
+  adb root >/dev/null; sleep 3
+  adb shell pm grant $P android.permission.ACCESS_COARSE_LOCATION
+  adb shell am force-stop $P; python3 .github/start_esempio.py > wl.xml
+  D=/data/data/$P/shared_prefs; U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
+  adb push wl.xml $D/wl.xml; adb shell "chown $U:$U $D/wl.xml; restorecon $D/wl.xml"
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
+  sleep 6; foto tile1; sleep 4; foto tile2; vivo tile
+  adb shell input tap 400 900; sleep 2; foto gruppo; adb shell input keyevent KEYCODE_BACK; sleep 2
+  adb shell input swipe 150 1250 150 1250 900; sleep 2; foto modifica
+  adb shell input swipe 150 1250 700 1250 900; sleep 2; foto spostata; vivo sposta
+  adb shell input keyevent KEYCODE_BACK; sleep 1
+  adb shell input swipe 950 1700 100 1700 250; sleep 3; adb shell input tap 848 2243; sleep 3; foto opzioni
+  adb shell input tap 500 1230; sleep 2; adb shell input swipe 500 1900 500 300 400; sleep 2; foto stile; vivo opzioni
+  adb shell input keyevent KEYCODE_HOME; sleep 3; foto casa
+fi
 echo "Prova riuscita"
