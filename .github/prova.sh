@@ -93,7 +93,7 @@ PY
   dito DOWN 154 1053; sleep 1; for x in 250 350 410; do dito MOVE $x 1053; done; sleep 1; foto unisci
   dito UP 410 1053; sleep 1; foto unito; vivo gruppo
   adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input tap 410 1053; sleep 2; foto aperto
-  dito DOWN 410 1312; sleep 1; for y in 1250 1150 1060; do dito MOVE 200 $y; done; sleep 1; foto fuori
+  dito DOWN 410 1571; sleep 1; for y in 1450 1250 1060; do dito MOVE 200 $y; done; sleep 1; foto fuori
   dito UP 200 1060; sleep 1; foto sciolto; vivo sciolto
   adb shell input keyevent KEYCODE_BACK; sleep 1
   # 6 colonne dalle impostazioni, e ritorno
