@@ -3,12 +3,16 @@ package com.marco.wlandroid
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.UserHandle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -33,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -71,7 +76,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private const val WALL_FILE = "home_wall.png"
+private const val WEATHER_EVERY = 30 * 60 * 1000L
 
 class MainActivity : ComponentActivity() {
     private var homeTick by mutableIntStateOf(0)
@@ -83,6 +88,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         widgets = WidgetController(this)
         val store = Store(this)
+        TileUi.init(store)
         setContent {
             WLApp(store, widgets, homeTick, resumeTick)
             androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
@@ -167,9 +173,15 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
     var weather by remember { mutableStateOf(store.weather) }
     var weatherStatus by remember { mutableStateOf<String?>(null) }
     var weatherTick by remember { mutableIntStateOf(0) }
+    var weatherDone by remember { mutableIntStateOf(0) }
     var hasLoc by remember { mutableStateOf(hasLocationPermission(ctx)) }
     var photoUris by remember { mutableStateOf(store.photos) }
     val pager = rememberPagerState { 2 }
+    var isHome by remember { mutableStateOf(isDefaultHome(ctx)) }
+    var calAllowed by remember { mutableStateOf(hasCalendarPermission(ctx)) }
+    var event by remember { mutableStateOf<CalEvent?>(null) }
+    var calTick by remember { mutableIntStateOf(0) }
+    val calendarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { calTick++ }
 
     val notifs by NotificationHub.state.collectAsState()
     val notifConnected by NotificationHub.connected.collectAsState()
@@ -234,20 +246,66 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
         }
     }
 
+    // le app si ricaricano solo quando ne cambia una, non a ogni ritorno sulla Home
+    var appsTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val la = ctx.getSystemService(LauncherApps::class.java)
+        val cb = object : LauncherApps.Callback() {
+            override fun onPackageAdded(p: String, u: UserHandle) { appsTick++ }
+            override fun onPackageRemoved(p: String, u: UserHandle) { appsTick++ }
+            override fun onPackageChanged(p: String, u: UserHandle) { appsTick++ }
+            override fun onPackagesAvailable(p: Array<out String>, u: UserHandle, r: Boolean) { appsTick++ }
+            override fun onPackagesUnavailable(p: Array<out String>, u: UserHandle, r: Boolean) { appsTick++ }
+        }
+        la?.registerCallback(cb, Handler(Looper.getMainLooper()))
+        onDispose { la?.unregisterCallback(cb) }
+    }
+    LaunchedEffect(appsTick) {
+        if (appsTick > 0) delay(400) // più avvisi di fila (un aggiornamento): si ricarica una volta sola
+        apps = loadApps(ctx)
+    }
     LaunchedEffect(resumeTick) {
-        apps = withContext(Dispatchers.Default) { loadApps(ctx) }
         hasLoc = hasLocationPermission(ctx)
+        isHome = isDefaultHome(ctx)
     }
     LaunchedEffect(homeTick) {
         if (homeTick > 0) {
+            // il tasto Home riporta sempre alla Start, qualunque finestra sia aperta
             editing = false
+            moveMode = false
+            showLayout = false
+            showSettings = false
+            settingsPage = null
+            showMenu = false
+            showInfo = false
+            showAddMenu = false
+            showAppPicker = false
+            showWidgetPicker = false
+            showActionPicker = false
+            showCubePicker = false
+            showGroupPicker = false
+            showResetConfirm = false
+            optionsTarget = null
+            styleTarget = null
+            labelTarget = null
+            dividerTarget = null
             pager.animateScrollToPage(0)
         }
     }
+    BackHandler(isHome) { } // sulla Start il tasto Indietro non deve chiudere la Home
     BackHandler(moveMode) { moveMode = false }
     BackHandler(showLayout) { showLayout = false }
     BackHandler(!showLayout && (editing || pager.currentPage == 1)) {
         if (editing) editing = false else scope.launch { pager.animateScrollToPage(0) }
+    }
+
+    val hasCalendarTile = tiles.any { it.key == "live:calendar" }
+    LaunchedEffect(hasCalendarTile, resumeTick, calTick) {
+        calAllowed = hasCalendarPermission(ctx)
+        while (hasCalendarTile && calAllowed) {
+            event = nextEvent(ctx)
+            delay(10 * 60 * 1000L)
+        }
     }
 
     val hasWeatherTile = tiles.any { it.key == "live:weather" }
@@ -255,8 +313,12 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
         if (hasWeatherTile && !hasLoc) {
             weatherStatus = "Tocca per consentire la posizione"
         } else if (hasWeatherTile) {
+            // dati ancora freschi: niente rete a ogni ritorno sulla Home
+            val age = System.currentTimeMillis() - (weather?.updated ?: 0L)
+            if (weatherTick == weatherDone && age in 0 until WEATHER_EVERY) delay(WEATHER_EVERY - age)
+            weatherDone = weatherTick
             while (true) {
-                val loc = lastLocation(ctx)
+                val loc = findLocation(ctx)
                 if (loc == null) {
                     weatherStatus = "Posizione non disponibile"
                 } else {
@@ -269,7 +331,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                         weatherStatus = "Meteo non disponibile"
                     }
                 }
-                delay(30 * 60 * 1000L)
+                delay(WEATHER_EVERY)
             }
         }
     }
@@ -459,7 +521,8 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
         }
         if (key == "live:weather" && !hasLoc) locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
         if (key == "live:photos" && photoUris.isEmpty()) photoLauncher.launch(arrayOf("image/*"))
-        if (key == "live:notif" && !notifConnected) openNotifAccess()
+        if (key == "live:calendar" && !calAllowed) calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
+        if ((key == "live:notif" || key == "live:music") && !notifConnected) openNotifAccess()
     }
 
     fun onLiveClick(key: String) {
@@ -470,7 +533,10 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                 weatherTick++
             }
             "live:photos" -> photoLauncher.launch(arrayOf("image/*"))
-            "live:notif" -> if (!notifConnected) openNotifAccess()
+            "live:notif" -> if (!notifConnected) openNotifAccess() else expandNotifications(ctx)
+            "live:clock" -> openAlarms(ctx)
+            "live:calendar" -> if (calAllowed) openCalendar(ctx) else calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
+            "live:music" -> if (!notifConnected) openNotifAccess() else MediaHub.state.value?.let { openPackage(ctx, it.pkg) }
             else -> when {
                 key.startsWith("sys:apps") -> scope.launch { pager.animateScrollToPage(1) }
                 key.startsWith("act:") -> performAction(key.removePrefix("act:").substringBefore('#'))
@@ -494,7 +560,7 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
 
     val appMap = remember(apps) { apps.associateBy { it.key } }
 
-    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme(), typography = WpTypography) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -532,7 +598,10 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                   Box(Modifier.fillMaxSize().onGloballyPositioned { c -> wr?.origin = c.positionInRoot() }) {
                     if (wr != null) WallpaperLayer(wr, fxs.wallDim / 100f, fxs.wallBlur.dp)
                     StartScreen(
-                        enterTick = resumeTick + homeTick,
+                        enterTick = resumeTick,
+                        homeTick = homeTick,
+                        event = event,
+                        calendarAllowed = calAllowed,
                         fx = fxs.tileFx,
                         fxStrength = fxs.fxStrength / 100f,
                         tiles = tiles,
@@ -700,7 +769,8 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
             }
             MaterialTheme(
                 // impostazioni con i colori di MLTheme, come in MLauncher
-                colorScheme = com.marco.mltheme.mlColorScheme(if (dark) "dark" else "light", com.marco.mltheme.MLThemeSettings.get(ctx).accent)
+                colorScheme = com.marco.mltheme.mlColorScheme(if (dark) "dark" else "light", com.marco.mltheme.MLThemeSettings.get(ctx).accent),
+                typography = androidx.compose.material3.Typography()
             ) {
             HomeOptionsScreen(
                 startPage = settingsPage,
@@ -902,6 +972,8 @@ fun WLApp(store: Store, widgets: WidgetController, homeTick: Int, resumeTick: In
                 ctl = widgets,
                 builtins = listOf(
                     "live:weather" to "Meteo (WLandroid)",
+                    "live:calendar" to "Calendario (WLandroid)",
+                    "live:music" to "Musica (WLandroid)",
                     "live:photos" to "Foto (WLandroid)",
                     "live:notif" to "Notifiche (WLandroid)",
                     "live:clock" to "Orologio (WLandroid)"

@@ -1,5 +1,6 @@
 package com.marco.wlandroid
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -114,6 +116,9 @@ fun StartScreen(
     fill: Boolean,
     tick: Int,
     enterTick: Int = 0,
+    homeTick: Int = 0,
+    event: CalEvent? = null,
+    calendarAllowed: Boolean = false,
     fx: Int = 0,
     fxStrength: Float = 0.5f,
     corner: Int,
@@ -149,9 +154,21 @@ fun StartScreen(
         leaveScope.launch {
             leave.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
             action()
+            // se l'app non parte (o si apre a fianco) le tile tornano da sole
+            delay(1200)
+            leave.snapTo(0f)
         }
     }
     LaunchedEffect(enterTick) { leave.snapTo(0f) }
+    val scroll = rememberScrollState()
+    val firstHome = remember { homeTick }
+    LaunchedEffect(homeTick) {
+        if (homeTick != firstHome) {
+            expandedGroup = null
+            scroll.animateScrollTo(0, tween(450, easing = FastOutSlowInEasing))
+        }
+    }
+    BackHandler(expandedGroup != null && !editing) { expandedGroup = null }
     val cubeIndex = remember { mutableStateMapOf<String, Int>() }
     fun appsOf(key: String): List<AppInfo> =
         data.extra(key)?.optJSONArray("apps")?.let { a ->
@@ -267,11 +284,11 @@ fun StartScreen(
 
         val dk = dragKey
         val dragTile = if (dk != null) restLayout.firstOrNull { it.key == dk } else null
-        var target: Pair<Int, Int>? = null
-        var dragOrigin: Rect? = null
-        if (dragTile != null) {
-            val r0 = rectIn(committedTop, dragTile)
-            dragOrigin = r0
+        val dragOrigin: Rect? = dragTile?.let { rectIn(committedTop, it) }
+        // la casella di arrivo cambia di rado: la griglia si ricalcola solo allora, non a ogni movimento del dito
+        val target by remember(dragTile, dragOrigin, committedTop.contentHashCode(), cellPx, cols) { derivedStateOf {
+            val r0 = dragOrigin
+            if (dragTile == null || r0 == null) return@derivedStateOf null
             val left = r0.left + dragOffset.x
             val topY = r0.top + dragOffset.y
             var best = 0
@@ -285,8 +302,8 @@ fun StartScreen(
             }
             best = best.coerceAtMost((committedTop.size - 1 - dragTile.h).coerceAtLeast(0))
             val col = ((left - offX - padPx) / (cellPx + gapPx)).roundToInt().coerceIn(0, COLUMNS - dragTile.w)
-            target = col to best
-        }
+            col to best
+        } }
 
         val tgt = target
         val org = dragOrigin
@@ -313,7 +330,8 @@ fun StartScreen(
         val restTop = topsOf(restLayout, 0)
         val totalHeight = with(density) {
             val bottomPx = top[top.size - 1] - gapPx
-            (bottomPx + padPx + (if (dragTile != null) 2 * (cellPx + gapPx) else 0f))
+            // in fondo resta lo spazio per la freccia "Tutte le app"
+            (bottomPx + padPx + 64.dp.toPx() + (if (dragTile != null) 2 * (cellPx + gapPx) else 0f))
                 .coerceAtLeast(0f).toDp()
         }
         val selectedTile = restLayout.firstOrNull { it.key == selected }
@@ -322,7 +340,7 @@ fun StartScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
         ) {
             Box(
                 Modifier
@@ -562,6 +580,8 @@ fun StartScreen(
                                 }
                                 t.key == "live:clock" -> ClockTile(t.size)
                                 t.key == "live:weather" -> WeatherTile(weather, weatherStatus, t.size)
+                                t.key == "live:calendar" -> CalendarTile(event, calendarAllowed, t.size)
+                                t.key == "live:music" -> MusicTile(notifConnected, t.size)
                                 t.key == "live:photos" -> PhotoTile(photos, t.size)
                                 t.key == "live:notif" -> NotifSummaryTile(notifConnected, notifs, appsByPkg, t.size)
                                 widgetId != null -> WidgetTile(

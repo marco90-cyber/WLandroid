@@ -355,7 +355,7 @@ fun HomeOptionsScreen(
                     OptRow(
                         Icons.Outlined.Notifications,
                         "Accesso alle notifiche",
-                        "Serve alle tile Notifiche e ai badge sulle app",
+                        "Serve alle tile Notifiche e Musica e ai numeri sulle app",
                         onNotifAccess
                     )
                 }
@@ -543,6 +543,14 @@ fun HomeOptionsScreen(
                                 }
                             }
                         }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OptLabel("Stile Windows Phone")
+                    OptRow(Icons.Outlined.Apps, "Icone bianche sulle tile", "Le app senza un simbolo adatto restano a colori", { TileUi.updateMono(!TileUi.mono) }) {
+                        WSwitch(checked = TileUi.mono, onCheckedChange = { TileUi.updateMono(it) })
+                    }
+                    OptRow(Icons.Outlined.GridView, "Nomi sulle tile piccole", null, { TileUi.updateSmallNames(!TileUi.smallNames) }) {
+                        WSwitch(checked = TileUi.smallNames, onCheckedChange = { TileUi.updateSmallNames(it) })
                     }
                     Spacer(Modifier.height(12.dp))
                     OptRow(Icons.Outlined.RestartAlt, "Ripristina Start predefinita", null, onReset)

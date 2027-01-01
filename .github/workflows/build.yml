@@ -5,8 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Nel testo del commit: [prova] = non pubblica la release, [foto] = stampa le schermate nel log
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -36,14 +37,14 @@ jobs:
             echo "::warning::Segreto KEYSTORE_BASE64 assente: APK firmato con la chiave di debug (gli aggiornamenti in app non si potranno installare sopra)"
           fi
 
-      - name: Build debug APK
+      - name: Build APK ottimizzato
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set +e
-          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             grep -E "^e: |What went wrong|Caused by|Unsupported|Error in|ERROR" -A2 build.log | head -60 | while IFS= read -r l; do echo "::error::${l}"; done
@@ -52,15 +53,51 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: WLandroid-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: WLandroid
+          path: app/build/outputs/apk/release/app-release.apk
 
+  # Installa e avvia davvero il launcher su un emulatore: se si chiude da solo, niente release
+  prova:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: WLandroid
+      - name: Abilita KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          FOTO: ${{ contains(github.event.head_commit.message, '[foto]') }}
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: bash .github/prova.sh app-release.apk
+
+  pubblica:
+    needs: prova
+    if: ${{ !contains(github.event.head_commit.message, '[prova]') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: WLandroid
       - name: Pubblica la release su GitHub
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${{ github.run_number }}"
-          cp app/build/outputs/apk/debug/app-debug.apk "WLandroid-${TAG}.apk"
+          cp app-release.apk "WLandroid-${TAG}.apk"
           MSG=$(git log -1 --pretty=%s)
           gh release create "$TAG" "WLandroid-${TAG}.apk" \
             --title "WLandroid ${TAG}" \

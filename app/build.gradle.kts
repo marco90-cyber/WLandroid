@@ -33,11 +33,18 @@ android {
     }
 
     buildTypes {
-        debug {
+        // Versione ottimizzata con R8: Compose è molto più fluido che nella build di debug e l'APK è più piccolo
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = if (appKeystore != null) signingConfigs.getByName("private") else signingConfigs.getByName("debug")
         }
     }
 
+    lint {
+        checkReleaseBuilds = false
+    }
     buildFeatures {
         compose = true
     }

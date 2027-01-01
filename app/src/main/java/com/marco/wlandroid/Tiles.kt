@@ -2,6 +2,8 @@ package com.marco.wlandroid
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -21,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +34,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Grain
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.Thunderstorm
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.ui.graphics.ImageBitmap
@@ -68,17 +82,23 @@ fun FlipTile(
             showBack = false
         }
     }
-    val rot by animateFloatAsState(if (showBack) 180f else 0f, tween(700), label = "flip")
+    // l'angolo si legge solo in fase di disegno: la tile si ricompone una volta sola, a metà giro
+    val rot = animateFloatAsState(
+        if (showBack) 180f else 0f,
+        tween(750, easing = CubicBezierEasing(0.5f, 0f, 0.15f, 1f)),
+        label = "flip"
+    )
+    val onBack by remember { derivedStateOf { rot.value > 90f } }
     val dens = LocalDensity.current.density
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
-                rotationX = rot
+                rotationX = rot.value
                 cameraDistance = 14f * dens
             }
     ) {
-        if (rot <= 90f) {
+        if (!onBack) {
             front()
         } else {
             Box(
@@ -104,44 +124,79 @@ fun AppTile(app: AppInfo, size: TileSize, notif: NotifInfo?) {
     )
 }
 
+/** Icona dell'app sulle tile: bianca in stile Windows Phone, oppure a colori. */
+@Composable
+fun AppIcon(app: AppInfo, modifier: Modifier) {
+    val mono = if (TileUi.mono) app.mono else null
+    Image(bitmap = mono ?: app.icon, contentDescription = app.label, modifier = modifier)
+}
+
+/** Nome in basso: centrato sulle tile piccole, a sinistra sulle altre come su Windows Phone. */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.TileName(text: String, small: Boolean) {
+    if (small && !TileUi.smallNames) return
+    Text(
+        text,
+        color = Color.White,
+        fontSize = if (small) 11.sp else 13.sp,
+        lineHeight = if (small) 14.sp else 17.sp,
+        maxLines = 1,
+        textAlign = if (small) TextAlign.Center else TextAlign.Start,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(
+                start = if (small) 3.dp else 8.dp,
+                end = if (small) 3.dp else 30.dp,
+                bottom = if (small) 4.dp else 6.dp
+            )
+    )
+}
+
+/** Spostamento del simbolo verso l'alto, per lasciare posto al nome. */
+private fun glyphLift(small: Boolean) = if (!small) (-5).dp else if (TileUi.smallNames) (-7).dp else 0.dp
+
+/** Simbolo bianco al centro con il nome in basso. */
+@Composable
+fun TileGlyph(icon: ImageVector, label: String?, size: TileSize) {
+    val small = size == TileSize.SMALL
+    Box(Modifier.fillMaxSize()) {
+        Icon(
+            icon, label, tint = Color.White,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(y = if (small) 0.dp else (-5).dp)
+                .size(if (small) 32.dp else 42.dp)
+        )
+        if (!small && label != null) TileName(label, false)
+    }
+}
+
 @Composable
 private fun AppFront(app: AppInfo, size: TileSize, notif: NotifInfo?) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val small = size == TileSize.SMALL
-        val fraction = if (small) 0.5f else 0.45f
-        val iconSize = minOf(maxWidth, maxHeight) * fraction
-        Image(
-            bitmap = app.icon,
-            contentDescription = app.label,
-            modifier = Modifier
+        val fraction = if (!small) 0.5f else if (TileUi.smallNames) 0.52f else 0.62f
+        AppIcon(
+            app,
+            Modifier
                 .align(Alignment.Center)
-                .offset(y = if (small) (-6).dp else (-4).dp)
-                .size(iconSize)
+                .offset(y = glyphLift(small))
+                .size(minOf(maxWidth, maxHeight) * fraction)
         )
-        Text(
-            app.label,
-            color = Color.White,
-            fontSize = if (small) 11.sp else 13.sp,
-            maxLines = 1,
-            textAlign = TextAlign.Center,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 3.dp, vertical = if (small) 4.dp else 6.dp)
-        )
+        TileName(app.label, small)
         if (notif != null) {
+            // contatore bianco: accanto al simbolo sulle piccole, in basso a destra sulle altre
             Text(
-                "${notif.count}",
-                color = Color.Black,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
+                if (notif.count > 99) "99+" else "${notif.count}",
+                color = Color.White,
+                fontSize = if (small) 14.sp else 18.sp,
+                lineHeight = if (small) 16.sp else 20.sp,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(5.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                    .align(if (small) Alignment.TopEnd else Alignment.BottomEnd)
+                    .padding(horizontal = if (small) 6.dp else 9.dp, vertical = if (small) 4.dp else 5.dp)
             )
         }
     }
@@ -184,14 +239,21 @@ private fun NotifBack(label: String, notif: NotifInfo?) {
 
 // ---------- Orologio ----------
 
+/** Ora attuale, aggiornata allo scoccare di ogni minuto. */
 @Composable
-fun ClockTile(size: TileSize) {
+fun rememberNow(): LocalDateTime {
     val now by produceState(LocalDateTime.now()) {
         while (true) {
             value = LocalDateTime.now()
-            delay(10_000)
+            delay(60_000L - System.currentTimeMillis() % 60_000L + 20L)
         }
     }
+    return now
+}
+
+@Composable
+fun ClockTile(size: TileSize) {
+    val now = rememberNow()
     val time = now.format(DateTimeFormatter.ofPattern("HH:mm"))
     val date = now.format(DateTimeFormatter.ofPattern("EEEE d MMMM"))
     if (size == TileSize.SMALL) {
@@ -235,6 +297,17 @@ fun WeatherTile(weather: Weather?, status: String?, size: TileSize) {
     }
 }
 
+/** Simboli meteo bianchi e piatti, come sulle tile di Windows Phone. */
+private fun weatherIcon(code: Int): ImageVector = when (code) {
+    0 -> Icons.Filled.WbSunny
+    1, 2 -> Icons.Filled.CloudQueue
+    in 51..57 -> Icons.Filled.Grain
+    in 61..67, in 80..82 -> Icons.Filled.WaterDrop
+    in 71..77, 85, 86 -> Icons.Filled.AcUnit
+    in 95..99 -> Icons.Filled.Thunderstorm
+    else -> Icons.Filled.Cloud
+}
+
 @Composable
 private fun WeatherFront(w: Weather, size: TileSize) {
     if (size == TileSize.SMALL) {
@@ -243,7 +316,7 @@ private fun WeatherFront(w: Weather, size: TileSize) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(weatherEmoji(w.code), fontSize = 20.sp)
+            Icon(weatherIcon(w.code), weatherText(w.code), tint = Color.White, modifier = Modifier.size(26.dp))
             Text("${w.temp}°", color = Color.White, fontSize = 14.sp)
         }
     } else {
@@ -253,7 +326,10 @@ private fun WeatherFront(w: Weather, size: TileSize) {
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(weatherEmoji(w.code), fontSize = if (size == TileSize.MEDIUM) 34.sp else 48.sp)
+            Icon(
+                weatherIcon(w.code), null, tint = Color.White,
+                modifier = Modifier.size(if (size == TileSize.MEDIUM) 42.dp else 60.dp)
+            )
             Column(Modifier.padding(start = 10.dp)) {
                 Text(
                     "${w.temp}°",
@@ -291,13 +367,7 @@ private fun WeatherBack(w: Weather) {
 @Composable
 fun PhotoTile(photos: List<ImageBitmap>, size: TileSize) {
     if (photos.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-            Text(
-                if (size == TileSize.SMALL) "🖼️" else "Tocca per scegliere le foto",
-                color = Color.White,
-                fontSize = if (size == TileSize.SMALL) 20.sp else 14.sp
-            )
-        }
+        TileGlyph(Icons.Filled.Photo, "Tocca per scegliere le foto", size)
     } else {
         var index by remember { mutableIntStateOf(0) }
         LaunchedEffect(photos.size) {
@@ -308,11 +378,20 @@ fun PhotoTile(photos: List<ImageBitmap>, size: TileSize) {
             }
         }
         Crossfade(targetState = index, animationSpec = tween(1200), label = "photos") { i ->
+            val pan = remember { Animatable(if (i % 2 == 0) 1f else -1f) }
+            LaunchedEffect(Unit) { pan.animateTo(-pan.value, tween(7400, easing = LinearEasing)) }
             Image(
                 bitmap = photos[i.coerceIn(0, photos.size - 1)],
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // la foto scorre piano, come l'hub Foto di Windows Phone
+                        scaleX = 1.16f
+                        scaleY = 1.16f
+                        translationY = this.size.height * 0.08f * pan.value
+                    }
             )
         }
     }
@@ -328,13 +407,7 @@ fun NotifSummaryTile(
     size: TileSize
 ) {
     if (!connected) {
-        Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
-            Text(
-                if (size == TileSize.SMALL) "🔔" else "🔔 Tocca per attivare le notifiche",
-                color = Color.White,
-                fontSize = if (size == TileSize.SMALL) 20.sp else 14.sp
-            )
-        }
+        TileGlyph(Icons.Filled.Notifications, "Tocca per attivare le notifiche", size)
     } else {
         val total = notifs.values.sumOf { it.count }
         val latestEntry = notifs.entries.maxByOrNull { it.value.time }
@@ -348,11 +421,11 @@ fun NotifSummaryTile(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("🔔", fontSize = if (size == TileSize.SMALL) 16.sp else 26.sp)
+                    Icon(Icons.Filled.Notifications, null, tint = Color.White, modifier = Modifier.size(if (size == TileSize.SMALL) 20.dp else 24.dp))
                     Text(
                         "$total",
                         color = Color.White,
-                        fontSize = if (size == TileSize.SMALL) 16.sp else 36.sp,
+                        fontSize = if (size == TileSize.SMALL) 16.sp else 28.sp,
                         fontWeight = FontWeight.Light
                     )
                     if (size != TileSize.SMALL) {
@@ -432,7 +505,7 @@ fun AppsTile(size: TileSize, label: String? = null) {
         Column(
             Modifier
                 .align(Alignment.Center)
-                .offset(y = if (small) (-6).dp else (-4).dp),
+                .offset(y = glyphLift(small)),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             repeat(3) {
@@ -448,18 +521,7 @@ fun AppsTile(size: TileSize, label: String? = null) {
                 }
             }
         }
-        Text(
-            label ?: "Applicazioni",
-            color = Color.White,
-            fontSize = if (small) 11.sp else 13.sp,
-            maxLines = 1,
-            textAlign = TextAlign.Center,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 3.dp, vertical = if (small) 4.dp else 6.dp)
-        )
+        TileName(label ?: "Applicazioni", small)
     }
 }
 
@@ -492,21 +554,10 @@ fun ActionTile(action: LAction?, size: TileSize, label: String? = null) {
                 tint = Color.White,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .offset(y = if (small) (-6).dp else (-4).dp)
+                    .offset(y = glyphLift(small))
                     .size(if (small) 32.dp else 44.dp)
             )
-            Text(
-                label ?: action.label,
-                color = Color.White,
-                fontSize = if (small) 11.sp else 13.sp,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 3.dp, vertical = if (small) 4.dp else 6.dp)
-            )
+        TileName(label ?: action.label, small)
         }
     }
 }
@@ -607,7 +658,7 @@ fun GroupTile(
                 ) {
                     apps.take(4).chunked(2).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            row.forEach { a -> Image(a.icon, a.label, Modifier.size(mini.dp)) }
+                            row.forEach { a -> AppIcon(a, Modifier.size(mini.dp)) }
                         }
                     }
                 }

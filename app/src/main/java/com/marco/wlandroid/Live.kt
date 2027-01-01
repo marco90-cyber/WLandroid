@@ -8,17 +8,21 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.location.LocationManager
 import android.net.Uri
+import android.os.CancellationSignal
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.coroutines.resume
 
 // ---------- Notifiche ----------
 
@@ -32,11 +36,13 @@ object NotificationHub {
 class WLNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         NotificationHub.connected.value = true
+        MediaHub.start(this)
         refresh()
     }
 
     override fun onListenerDisconnected() {
         NotificationHub.connected.value = false
+        MediaHub.stop()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -55,6 +61,7 @@ class WLNotificationListener : NotificationListenerService() {
         }
         val map = list
             .filter { it.packageName != applicationContext.packageName }
+            .filter { !it.isOngoing } // musica, download e servizi non sono notifiche da contare
             .filter { (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0 }
             .groupBy { it.packageName }
             .mapValues { entry ->
@@ -127,20 +134,6 @@ suspend fun fetchWeather(lat: Double, lon: Double): Weather? = withContext(Dispa
     }
 }
 
-fun weatherEmoji(code: Int): String = when (code) {
-    0 -> "☀️"
-    1, 2 -> "🌤️"
-    3 -> "☁️"
-    45, 48 -> "🌫️"
-    in 51..57 -> "🌦️"
-    in 61..67 -> "🌧️"
-    in 71..77 -> "❄️"
-    in 80..82 -> "🌧️"
-    85, 86 -> "❄️"
-    in 95..99 -> "⛈️"
-    else -> "🌡️"
-}
-
 fun weatherText(code: Int): String = when (code) {
     0 -> "Sereno"
     1, 2 -> "Poco nuvoloso"
@@ -172,6 +165,29 @@ fun lastLocation(ctx: Context): Pair<Double, Double>? {
         }
         .maxByOrNull { it.time }
     return best?.let { it.latitude to it.longitude }
+}
+
+/** Ultima posizione nota o, se il telefono non ne ha una, una rilevata adesso (al massimo 15 secondi). */
+@SuppressLint("MissingPermission")
+suspend fun findLocation(ctx: Context): Pair<Double, Double>? {
+    lastLocation(ctx)?.let { return it }
+    if (!hasLocationPermission(ctx)) return null
+    val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    val provider = listOf(LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        .firstOrNull { it in lm.getProviders(true) } ?: return null
+    return withTimeoutOrNull(15_000L) {
+        suspendCancellableCoroutine { cont ->
+            val cancel = CancellationSignal()
+            cont.invokeOnCancellation { cancel.cancel() }
+            try {
+                lm.getCurrentLocation(provider, cancel, ctx.mainExecutor) { l ->
+                    if (cont.isActive) cont.resume(l?.let { it.latitude to it.longitude })
+                }
+            } catch (e: Exception) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
 }
 
 // ---------- Foto ----------

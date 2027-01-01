@@ -7,6 +7,10 @@ import android.provider.MediaStore
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,7 +42,7 @@ data class Tile(
     val isHeader: Boolean get() = key.startsWith("hdr:")
 }
 
-data class AppInfo(val label: String, val pkg: String, val cls: String, val icon: ImageBitmap) {
+data class AppInfo(val label: String, val pkg: String, val cls: String, val icon: ImageBitmap, val mono: ImageBitmap? = null) {
     val key: String get() = "$pkg/$cls"
 }
 
@@ -313,6 +317,15 @@ class Store(ctx: Context) {
         get() = p.getBoolean("appGrid", false)
         set(v) = p.edit().putBoolean("appGrid", v).apply()
 
+    /** icone bianche sulle tile (stile Windows Phone) */
+    var monoIcons: Boolean
+        get() = p.getBoolean("monoIcons", true)
+        set(v) = p.edit().putBoolean("monoIcons", v).apply()
+
+    var smallNames: Boolean
+        get() = p.getBoolean("smallNames", true)
+        set(v) = p.edit().putBoolean("smallNames", v).apply()
+
     var wallDim: Int
         get() = p.getInt("wallDim", 0)
         set(v) = p.edit().putInt("wallDim", v).apply()
@@ -353,19 +366,31 @@ class Store(ctx: Context) {
         set(v) = p.edit().putString("photos", v.joinToString("\n")).apply()
 }
 
-fun loadApps(ctx: Context): List<AppInfo> {
+/** Elenco delle app con le icone, caricate in parallelo. */
+suspend fun loadApps(ctx: Context): List<AppInfo> = withContext(Dispatchers.Default) {
     val pm = ctx.packageManager
     val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return pm.queryIntentActivities(intent, 0)
+    pm.queryIntentActivities(intent, 0)
         .filter { it.activityInfo.packageName != ctx.packageName }
         .map { r ->
-            AppInfo(
-                label = r.loadLabel(pm).toString(),
-                pkg = r.activityInfo.packageName,
-                cls = r.activityInfo.name,
-                icon = r.loadIcon(pm).toBitmap(128, 128).asImageBitmap()
-            )
+            async {
+                try {
+                    val d = r.loadIcon(pm)
+                    val icon = d.toBitmap(ICON_PX, ICON_PX).asImageBitmap()
+                    AppInfo(
+                        label = r.loadLabel(pm).toString(),
+                        pkg = r.activityInfo.packageName,
+                        cls = r.activityInfo.name,
+                        icon = icon,
+                        mono = monoIcon(d)
+                    )
+                } catch (e: Exception) {
+                    null // app rimossa proprio adesso
+                }
+            }
         }
+        .awaitAll()
+        .filterNotNull()
         .sortedBy { it.label.lowercase() }
 }
 

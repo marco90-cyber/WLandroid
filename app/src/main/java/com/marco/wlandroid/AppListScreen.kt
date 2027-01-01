@@ -65,6 +65,12 @@ val AccentPalette = listOf(
     0xFFE51400, 0xFFFA6800, 0xFFF0A30A, 0xFF647687
 ).map { Color(it) }
 
+private val ACCENTS = Regex("\\p{Mn}+")
+
+/** Testo senza accenti e minuscolo: "caffe" trova "Caffè" e "É" finisce sotto la E. */
+private fun String.plain(): String =
+    java.text.Normalizer.normalize(this, java.text.Normalizer.Form.NFD).replace(ACCENTS, "").lowercase()
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppListScreen(
@@ -107,11 +113,11 @@ fun AppListScreen(
         query = ""
     }
     val shown = remember(apps, query, sortMode, installed) {
-        val f = if (query.isBlank()) apps else apps.filter { it.label.contains(query.trim(), ignoreCase = true) }
+        val f = if (query.isBlank()) apps else query.trim().plain().let { q -> apps.filter { q in it.label.plain() } }
         when (sortMode) {
-            1 -> f.sortedByDescending { it.label.lowercase() }
+            1 -> f.sortedByDescending { it.label.plain() }
             2 -> f.sortedByDescending { installed[it.pkg] ?: 0L }
-            else -> f.sortedBy { it.label.lowercase() }
+            else -> f.sortedBy { it.label.plain() }
         }
     }
     val barBg = Color(0xFF15171C)
@@ -173,7 +179,7 @@ fun AppListScreen(
                     ) {
                         Image(app.icon, app.label, Modifier.size(48.dp))
                         Spacer(Modifier.width(24.dp))
-                        Text(app.label, color = fg, fontSize = 20.sp)
+                        Text(app.label, color = fg, fontSize = 20.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                 }
                 DropdownMenu(expanded = menuFor == app.key, onDismissRequest = { menuFor = null }) {
@@ -204,7 +210,7 @@ fun AppListScreen(
             }
         } else {
             val letterOf = { a: AppInfo ->
-                val c = a.label.trim().firstOrNull()?.uppercaseChar()
+                val c = a.label.trim().take(1).plain().firstOrNull()?.uppercaseChar()
                 if (c != null && c in 'A'..'Z') c else '#'
             }
             val groups = remember(shown, sortMode) {
