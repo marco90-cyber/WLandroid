@@ -15,7 +15,6 @@ vivo() {
     exit 1
   fi
 }
-[ "$MISURA" = true ] && bash .github/misura.sh "$1"
 [ "$FOTO" = true ] && { command -v convert >/dev/null || sudo apt-get install -y -q imagemagick >/dev/null; }
 adb install -r "$1" || exit 1
 adb shell pm grant $P android.permission.READ_CALENDAR
