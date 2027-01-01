@@ -85,10 +85,9 @@ PY
   semina
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME; sleep 5
   tocca +; tocca Widget; foto sceltawidget
-  for w in "Analog clock" Analog Digital "Digital clock" Chrome "Chrome search" Search; do
-    tocca "$w"; [ -s punto ] && break
-  done
-  sleep 2; foto widget1; adb logcat -d | grep -iE 'appwidget|wlandroid' | tail -15
+  # l'orologio analogico apre la sua schermata di configurazione; "At a Glance" si aggiunge subito
+  tocca Analog; sleep 2; foto configura; adb shell input keyevent KEYCODE_BACK; sleep 2
+  tocca +; tocca Widget; tocca "At a Glance"; sleep 3; foto widget1
   dito DOWN 200 1950; sleep 1; for y in 1900 1800 1650; do dito MOVE 260 $y; done; sleep 1; foto widget2; dito UP 260 1650; sleep 1; foto widget3; vivo widget
   # vetro con uno sfondo
   convert -size 1317x2400 -seed 7 plasma:navy-orange wall.jpg

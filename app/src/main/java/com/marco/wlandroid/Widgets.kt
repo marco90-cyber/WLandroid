@@ -1,7 +1,9 @@
 package com.marco.wlandroid
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.content.Context
+import android.os.Build
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
@@ -65,7 +67,15 @@ class WidgetController(private val activity: Activity) {
                     }
                 }
                 try {
-                    host.startAppWidgetConfigureActivityForResult(activity, id, 0, REQ_CONFIG, null)
+                    // da Android 14 va detto esplicitamente che la schermata del widget si può aprire, altrimenti viene bloccata
+                    val options = if (Build.VERSION.SDK_INT >= 34) {
+                        ActivityOptions.makeBasic()
+                            .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                            .toBundle()
+                    } else {
+                        null
+                    }
+                    host.startAppWidgetConfigureActivityForResult(activity, id, 0, REQ_CONFIG, options)
                 } catch (e: Exception) {
                     callback = null
                     remove(id)
